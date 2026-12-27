@@ -168,6 +168,14 @@ pub struct MinecraftCape {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CustomCapeEntry {
+    pub id: String,
+    pub name: String,
+    pub sha256: String,
+    pub added_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Account {
     pub id: String,
     pub username: String,

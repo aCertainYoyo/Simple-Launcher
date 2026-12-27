@@ -471,6 +471,94 @@ pub async fn ensure_cape_png_cached(
     Ok(bytes)
 }
 
+/// Modrinth project IDs for built-in in-game custom cape mod support.
+pub const MODRINTH_CAPES_MOD_ID: &str = "89Wsn8GD"; // Capes (OptiFine, LabyMod, MinecraftCapes, Mojang)
+pub const MODRINTH_MINECRAFTCAPES_MOD_ID: &str = "9gNVPfzw"; // MinecraftCapes (Fabric/Forge/NeoForge)
+pub const MINECRAFTCAPES_PROFILE_API: &str = "https://api.minecraftcapes.net/profile";
+
+/// Normalizes any uploaded cape image (`64×32` standard cape, `128×64` HD cape, or any custom PNG/JPG/WebP artwork)
+/// into a valid `64×32` Minecraft cape PNG ready for 3D preview and MinecraftCapes upload.
+pub fn normalize_cape_to_64x32_png(raw: &[u8]) -> Result<Vec<u8>> {
+    let img = image::load_from_memory(raw)
+        .context("Unsupported image format (use PNG, JPG, or WebP)")?;
+    let (w, h) = (img.width(), img.height());
+
+    // Standard 2:1 Minecraft cape sheet (64x32, 128x64, 256x128, etc.)
+    let out_img: image::RgbaImage = if w == 64 && h == 32 {
+        img.to_rgba8()
+    } else if w >= 64 && w == h * 2 {
+        img.resize_exact(64, 32, image::imageops::FilterType::Nearest)
+            .to_rgba8()
+    } else {
+        // Plain custom artwork image -> fit onto standard 10x16 cape front & back UV regions of a 64x32 sheet!
+        let art = img
+            .resize_to_fill(10, 16, image::imageops::FilterType::Triangle)
+            .to_rgba8();
+        let mut sheet = image::RgbaImage::from_pixel(64, 32, image::Rgba([0, 0, 0, 0]));
+        // Pick edge trim color from top-left pixel for sides/top/bottom edges
+        let edge = *art.get_pixel(0, 0);
+        // Back visible artwork (x=1..11, y=1..17) & Inner side (x=12..22, y=1..17)
+        for y in 0..16u32 {
+            for x in 0..10u32 {
+                let px = *art.get_pixel(x, y);
+                sheet.put_pixel(1 + x, 1 + y, px);
+                sheet.put_pixel(12 + x, 1 + y, px);
+            }
+            // Left edge (x=0) and Right edge (x=11)
+            sheet.put_pixel(0, 1 + y, *art.get_pixel(0, y));
+            sheet.put_pixel(11, 1 + y, *art.get_pixel(9, y));
+        }
+        // Top edge (y=0, x=1..11) and Bottom edge (y=0, x=11..21)
+        for x in 0..10u32 {
+            sheet.put_pixel(1 + x, 0, *art.get_pixel(x, 0));
+            sheet.put_pixel(11 + x, 0, edge);
+        }
+        sheet
+    };
+
+    let mut out = Cursor::new(Vec::new());
+    out_img
+        .write_to(&mut out, image::ImageFormat::Png)
+        .context("Failed encoding normalized cape PNG")?;
+    Ok(out.into_inner())
+}
+
+#[derive(Debug, Deserialize)]
+struct MinecraftCapesApiResp {
+    #[serde(default)]
+    cape_url: Option<String>,
+}
+
+/// Checks the public MinecraftCapes API for a player's active custom cape (if they uploaded one on minecraftcapes.net).
+pub async fn fetch_minecraftcapes_custom_cape(
+    client: &Client,
+    uuid: &str,
+) -> Result<Option<Vec<u8>>> {
+    let clean_uuid: String = uuid.chars().filter(|c| *c != '-').collect();
+    if clean_uuid.is_empty() {
+        return Ok(None);
+    }
+    let url = format!("{}/{}", MINECRAFTCAPES_PROFILE_API, clean_uuid);
+    let resp = client.get(&url).send().await?;
+    if !resp.status().is_success() {
+        return Ok(None);
+    }
+    let parsed: MinecraftCapesApiResp = resp.json().await?;
+    let Some(cape_url) = parsed.cape_url.filter(|u| !u.trim().is_empty()) else {
+        return Ok(None);
+    };
+    let bytes = client
+        .get(&cape_url)
+        .send()
+        .await?
+        .error_for_status()?
+        .bytes()
+        .await?
+        .to_vec();
+    let normalized = normalize_cape_to_64x32_png(&bytes)?;
+    Ok(Some(normalized))
+}
+
 /// Decodes any Mojang cape PNG (64×32 standard or 128×64 HD) into a 64×32 RGBA buffer for 3D rendering.
 pub fn decode_cape_to_64x32_rgba(cape_png: &[u8]) -> Option<Vec<u8>> {
     let img = image::load_from_memory(cape_png).ok()?;
@@ -1437,6 +1525,16 @@ mod tests {
         assert_eq!((w, h), (10, 16));
         let pi = (7 * 10 + 4) * 4;
         assert_eq!(&prev[pi..pi + 4], &[220, 40, 80, 255]);
+
+        // Custom non-2:1 artwork image automatically converts to a valid 64x32 Minecraft cape PNG
+        let art = image::RgbaImage::from_pixel(100, 160, image::Rgba([46, 160, 67, 255]));
+        let mut abuf = Cursor::new(Vec::new());
+        art.write_to(&mut abuf, image::ImageFormat::Png).unwrap();
+        let norm_cape = normalize_cape_to_64x32_png(abuf.get_ref()).unwrap();
+        let decoded = image::load_from_memory(&norm_cape).unwrap();
+        assert_eq!((decoded.width(), decoded.height()), (64, 32));
+        let (_, _, norm_prev) = render_cape_preview_10x16(&norm_cape).unwrap();
+        assert_eq!(&norm_prev[0..4], &[46, 160, 67, 255]);
     }
 
     #[tokio::test]

@@ -1,6 +1,10 @@
-use crate::api::skins::OfficialDefaultSkin;
+use crate::api::skins::{
+    OfficialDefaultSkin, MODRINTH_CAPES_MOD_ID, MODRINTH_MINECRAFTCAPES_MOD_ID,
+};
 use crate::app::{SimpleLauncherApp, SkinRegion, SkinTab, SkinTool};
-use crate::models::{AccountKind, MinecraftCape, SkinHistoryEntry, SkinVariant};
+use crate::models::{
+    AccountKind, CustomCapeEntry, LoaderType, MinecraftCape, SkinHistoryEntry, SkinVariant,
+};
 use crate::ui::theme::{
     danger_button, green_button, page_title, panel_card, row_card, tag_badge, Palette,
 };
@@ -30,7 +34,7 @@ pub fn render_skins(app: &mut SimpleLauncherApp, ui: &mut egui::Ui) {
         app.fetch_official_default_skins();
     }
 
-    // Automatically sync owned Minecraft capes for active Microsoft account
+    // Ensure active & custom cape textures are loaded for 3D rendering
     if let Some(acc) = app.active_account().cloned() {
         if acc.kind == AccountKind::Microsoft
             && app.capes_synced_account_id.as_deref() != Some(acc.id.as_str())
@@ -38,10 +42,13 @@ pub fn render_skins(app: &mut SimpleLauncherApp, ui: &mut egui::Ui) {
         {
             app.refresh_account_capes();
         }
-        // Ensure active cape texture is loaded for 3D rendering
         for cape in &acc.capes {
             let _ = app.ensure_cape_texture(ui.ctx(), cape);
         }
+    }
+    let custom_capes_snap = app.custom_capes.clone();
+    for cc in &custom_capes_snap {
+        let _ = app.ensure_custom_cape_texture(ui.ctx(), cc);
     }
 
     match app.skin_tab {
@@ -63,12 +70,16 @@ fn render_skin_selector(app: &mut SimpleLauncherApp, ui: &mut egui::Ui) {
         .active_account()
         .map(|a| a.username.clone())
         .unwrap_or_else(|| "Player".to_string());
-    let active_cape_label = app
-        .active_account()
-        .and_then(|a| {
-            let cid = app.selected_cape_id.as_deref()?;
-            a.capes.iter().find(|c| c.id == cid).map(|c| c.alias.clone())
-        });
+    let active_cape_label = app.selected_cape_id.as_deref().and_then(|cid| {
+        app.active_account()
+            .and_then(|a| a.capes.iter().find(|c| c.id == cid).map(|c| c.alias.clone()))
+            .or_else(|| {
+                app.custom_capes
+                    .iter()
+                    .find(|c| c.id == cid)
+                    .map(|c| format!("{} (Custom)", c.name))
+            })
+    });
 
     // Top Header Bar
     ui.horizontal(|ui| {
@@ -660,6 +671,11 @@ fn render_skin_editor(app: &mut SimpleLauncherApp, ui: &mut egui::Ui) {
 
     let mut cape_pick: Option<(Option<String>, Option<String>)> = None;
     let mut refresh_capes_clicked = false;
+    let mut upload_custom_cape_clicked = false;
+    let mut select_custom_cape_id: Option<String> = None;
+    let mut delete_custom_cape_id: Option<String> = None;
+    let mut export_custom_cape: Option<CustomCapeEntry> = None;
+    let mut install_cape_mod: Option<(String, &'static str, &'static str)> = None;
 
     egui::ScrollArea::vertical()
         .id_salt("skin_editor_outer_scroll")
@@ -834,25 +850,31 @@ fn render_skin_editor(app: &mut SimpleLauncherApp, ui: &mut egui::Ui) {
 
                 // RIGHT COLUMN: Official In-Game Cape Selector + Interactive Pixel Canvas
                 ui.vertical(|ui| {
-                    // ---- Official In-Game Cape Selector (visible to everyone in-game!) ----
+                    // ---- Official In-Game Cape + Custom Cape & Capes Mod Support ----
                     panel_card().show(ui, |ui| {
                         ui.set_width(ui.available_width());
-                        ui.horizontal(|ui| {
+                        ui.horizontal_wrapped(|ui| {
                             ui.label(
                                 egui::RichText::new("In-Game Cape")
                                     .size(14.5)
                                     .strong()
                                     .color(Palette::TEXT_PRIMARY),
                             );
-                            tag_badge(ui, "Visible to everyone", Palette::GREEN_BRIGHT);
+                            tag_badge(ui, "Official + Custom Capes", Palette::GREEN_BRIGHT);
                             ui.with_layout(
                                 egui::Layout::right_to_left(egui::Align::Center),
                                 |ui| {
+                                    if green_button(ui, "+ Upload Custom Cape").clicked() {
+                                        upload_custom_cape_clicked = true;
+                                    }
                                     if is_ms_account {
                                         if ui
                                             .add_enabled(
                                                 !app.capes_loading && !app.cape_applying,
-                                                egui::Button::new("↻ Refresh Capes"),
+                                                egui::Button::new("↻ Refresh"),
+                                            )
+                                            .on_hover_text(
+                                                "Refresh official Mojang capes & MinecraftCapes.net cape",
                                             )
                                             .clicked()
                                         {
@@ -868,73 +890,244 @@ fn render_skin_editor(app: &mut SimpleLauncherApp, ui: &mut egui::Ui) {
 
                         ui.add_space(6.0);
 
-                        if !is_ms_account {
-                            ui.label(
-                                egui::RichText::new(
-                                    "Sign in with a Microsoft account to view and equip your official Minecraft capes.",
-                                )
-                                .size(12.0)
-                                .color(Palette::TEXT_SECONDARY),
-                            );
-                        } else if owned_capes.is_empty() && !app.capes_loading {
-                            ui.label(
-                                egui::RichText::new(
-                                    "No capes found on this Minecraft account yet. Click 'Refresh Capes' after unlocking one.",
-                                )
-                                .size(12.0)
-                                .color(Palette::TEXT_SECONDARY),
-                            );
-                        } else {
-                            egui::ScrollArea::horizontal()
-                                .id_salt("editor_cape_picker_scroll")
-                                .show(ui, |ui| {
-                                    ui.horizontal(|ui| {
-                                        ui.spacing_mut().item_spacing.x = 8.0;
+                        let custom_list = app.custom_capes.clone();
+                        egui::ScrollArea::horizontal()
+                            .id_salt("editor_cape_picker_scroll")
+                            .show(ui, |ui| {
+                                ui.horizontal(|ui| {
+                                    ui.spacing_mut().item_spacing.x = 8.0;
 
-                                        // Option 0: No Cape
-                                        let no_cape_active = app.selected_cape_id.is_none();
+                                    // 1. No Cape
+                                    let no_cape_active = app.selected_cape_id.is_none();
+                                    if draw_cape_card(
+                                        ui,
+                                        "No Cape",
+                                        None,
+                                        None,
+                                        no_cape_active,
+                                        !app.cape_applying,
+                                    ) && !no_cape_active
+                                    {
+                                        if is_ms_account {
+                                            cape_pick = Some((None, None));
+                                        } else {
+                                            app.selected_cape_id = None;
+                                            app.skin_3d_dirty = true;
+                                        }
+                                    }
+
+                                    // 2. Official Mojang Capes (visible to 100% of players including vanilla)
+                                    for cape in &owned_capes {
+                                        let tex = app.ensure_cape_texture(ui.ctx(), cape);
+                                        let active = app.selected_cape_id.as_deref()
+                                            == Some(cape.id.as_str());
+                                        let label = if cape.alias.trim().is_empty() {
+                                            "Minecraft Cape"
+                                        } else {
+                                            cape.alias.as_str()
+                                        };
                                         if draw_cape_card(
                                             ui,
-                                            "No Cape",
-                                            None,
-                                            no_cape_active,
-                                            !app.cape_applying,
-                                        ) && !no_cape_active
+                                            label,
+                                            Some("Official"),
+                                            tex.as_ref(),
+                                            active,
+                                            !app.cape_applying && is_ms_account,
+                                        ) && !active
                                         {
-                                            cape_pick = Some((None, None));
+                                            cape_pick = Some((
+                                                Some(cape.id.clone()),
+                                                Some(label.to_string()),
+                                            ));
+                                            app.skin_3d_yaw = std::f32::consts::PI - 0.35;
+                                            app.skin_3d_pitch = 0.12;
+                                            app.skin_3d_dirty = true;
                                         }
+                                    }
 
-                                        // Owned Mojang capes
-                                        for cape in &owned_capes {
-                                            let tex = app.ensure_cape_texture(ui.ctx(), cape);
-                                            let active = app.selected_cape_id.as_deref()
-                                                == Some(cape.id.as_str());
-                                            let label = if cape.alias.trim().is_empty() {
-                                                "Minecraft Cape"
-                                            } else {
-                                                cape.alias.as_str()
-                                            };
-                                            if draw_cape_card(
-                                                ui,
-                                                label,
-                                                tex.as_ref(),
-                                                active,
-                                                !app.cape_applying,
-                                            ) && !active
-                                            {
-                                                cape_pick = Some((
-                                                    Some(cape.id.clone()),
-                                                    Some(label.to_string()),
-                                                ));
-                                                // Turn character around so user immediately sees their equipped cape!
-                                                app.skin_3d_yaw = std::f32::consts::PI - 0.35;
-                                                app.skin_3d_pitch = 0.12;
-                                                app.skin_3d_dirty = true;
-                                            }
+                                    // 3. Uploaded / Synced Custom Capes
+                                    for cc in &custom_list {
+                                        let tex = app.ensure_custom_cape_texture(ui.ctx(), cc);
+                                        let active =
+                                            app.selected_cape_id.as_deref() == Some(cc.id.as_str());
+                                        if draw_cape_card(
+                                            ui,
+                                            &cc.name,
+                                            Some("Custom"),
+                                            tex.as_ref(),
+                                            active,
+                                            true,
+                                        ) && !active
+                                        {
+                                            select_custom_cape_id = Some(cc.id.clone());
+                                        }
+                                    }
+                                });
+                            });
+
+                        // If a Custom Cape is selected, show quick actions (Export PNG / Upload to MinecraftCapes.net / Delete)
+                        if let Some(sel_cc) = app.selected_cape_id.as_deref().and_then(|sid| {
+                            app.custom_capes.iter().find(|c| c.id == sid).cloned()
+                        }) {
+                            ui.add_space(6.0);
+                            ui.horizontal_wrapped(|ui| {
+                                ui.label(
+                                    egui::RichText::new(format!("Selected: {}", sel_cc.name))
+                                        .size(12.0)
+                                        .strong()
+                                        .color(Palette::GREEN_BRIGHT),
+                                );
+                                if ui
+                                    .button("Upload on MinecraftCapes.net ↗")
+                                    .on_hover_text(
+                                        "Upload this 64×32 cape PNG to your free MinecraftCapes profile so everyone using Capes / MinecraftCapes sees it in-game",
+                                    )
+                                    .clicked()
+                                {
+                                    let _ = open::that("https://minecraftcapes.net/profile");
+                                    let _ = open::that(app.storage.custom_capes_dir());
+                                }
+                                if ui.small_button("Export 64×32 PNG").clicked() {
+                                    export_custom_cape = Some(sel_cc.clone());
+                                }
+                                if danger_button(ui, "Delete").clicked() {
+                                    delete_custom_cape_id = Some(sel_cc.id.clone());
+                                }
+                            });
+                        }
+
+                        // ---- Built-in 1-Click Modrinth Capes Mod Installer Bar ----
+                        ui.add_space(8.0);
+                        ui.separator();
+                        ui.add_space(6.0);
+
+                        // Ensure target instance points to a valid instance if any exist
+                        if app
+                            .cape_mod_target_instance_id
+                            .as_ref()
+                            .map(|id| !app.instances.iter().any(|i| &i.id == id))
+                            .unwrap_or(true)
+                        {
+                            app.cape_mod_target_instance_id = app
+                                .instances
+                                .iter()
+                                .find(|i| i.loader != LoaderType::Vanilla)
+                                .or_else(|| app.instances.first())
+                                .map(|i| i.id.clone());
+                        }
+
+                        let target_inst = app
+                            .cape_mod_target_instance_id
+                            .as_ref()
+                            .and_then(|id| app.instances.iter().find(|i| &i.id == id))
+                            .cloned();
+
+                        ui.horizontal_wrapped(|ui| {
+                            ui.label(
+                                egui::RichText::new("In-game custom cape mods:")
+                                    .size(12.0)
+                                    .strong()
+                                    .color(Palette::TEXT_SECONDARY),
+                            );
+
+                            if app.instances.is_empty() {
+                                ui.label(
+                                    egui::RichText::new("Create a Fabric/Forge/NeoForge instance first.")
+                                        .size(11.5)
+                                        .color(Palette::TEXT_MUTED),
+                                );
+                            } else {
+                                let sel_lbl = target_inst
+                                    .as_ref()
+                                    .map(|i| {
+                                        format!(
+                                            "{} ({} {})",
+                                            i.name,
+                                            i.loader.display_name(),
+                                            i.mc_version
+                                        )
+                                    })
+                                    .unwrap_or_else(|| "Select instance".to_string());
+                                egui::ComboBox::from_id_salt("cape_mod_target_inst")
+                                    .width(185.0)
+                                    .selected_text(sel_lbl)
+                                    .show_ui(ui, |ui| {
+                                        for inst in &app.instances {
+                                            let lbl = format!(
+                                                "{} ({} {})",
+                                                inst.name,
+                                                inst.loader.display_name(),
+                                                inst.mc_version
+                                            );
+                                            ui.selectable_value(
+                                                &mut app.cape_mod_target_instance_id,
+                                                Some(inst.id.clone()),
+                                                lbl,
+                                            );
                                         }
                                     });
-                                });
-                        }
+
+                                if let Some(ref inst) = target_inst {
+                                    let is_modded = inst.loader != LoaderType::Vanilla;
+                                    let has_capes = app.instance_has_cape_mod(&inst.id, "capes-")
+                                        || app.instance_has_cape_mod(&inst.id, "capes_");
+                                    let has_mc_capes =
+                                        app.instance_has_cape_mod(&inst.id, "minecraftcapes");
+                                    let busy = app.installing_cape_mod_key.is_some();
+
+                                    if has_mc_capes {
+                                        tag_badge(ui, "✓ MinecraftCapes", Palette::GREEN_BRIGHT);
+                                    } else if ui
+                                        .add_enabled(
+                                            is_modded && !busy,
+                                            egui::Button::new("Install MinecraftCapes"),
+                                        )
+                                        .on_hover_text(
+                                            "Install MinecraftCapes mod from Modrinth (Fabric, Forge, NeoForge)",
+                                        )
+                                        .clicked()
+                                    {
+                                        install_cape_mod = Some((
+                                            inst.id.clone(),
+                                            MODRINTH_MINECRAFTCAPES_MOD_ID,
+                                            "MinecraftCapes",
+                                        ));
+                                    }
+
+                                    if has_capes {
+                                        tag_badge(ui, "✓ Capes Mod", Palette::GREEN_BRIGHT);
+                                    } else if ui
+                                        .add_enabled(
+                                            is_modded && !busy,
+                                            egui::Button::new("Install Capes Mod"),
+                                        )
+                                        .on_hover_text(
+                                            "Install Capes mod from Modrinth (shows OptiFine, LabyMod, MinecraftCapes & Mojang capes)",
+                                        )
+                                        .clicked()
+                                    {
+                                        install_cape_mod = Some((
+                                            inst.id.clone(),
+                                            MODRINTH_CAPES_MOD_ID,
+                                            "Capes",
+                                        ));
+                                    }
+
+                                    if busy {
+                                        ui.spinner();
+                                    }
+                                }
+                            }
+                        });
+
+                        ui.add_space(3.0);
+                        ui.label(
+                            egui::RichText::new(
+                                "Official Mojang capes are visible to all players (including vanilla). Custom uploaded capes are visible in-game to everyone using Capes, MinecraftCapes, or OptiFine.",
+                            )
+                            .size(11.0)
+                            .color(Palette::TEXT_MUTED),
+                        );
                     });
 
                     ui.add_space(10.0);
@@ -1197,17 +1390,36 @@ fn render_skin_editor(app: &mut SimpleLauncherApp, ui: &mut egui::Ui) {
             });
         });
 
+    if upload_custom_cape_clicked {
+        app.upload_custom_cape_dialog();
+    }
     if refresh_capes_clicked {
         app.refresh_account_capes();
     }
     if let Some((cid, cname)) = cape_pick {
         app.apply_cape_to_minecraft(cid, cname);
     }
+    if let Some(cc_id) = select_custom_cape_id {
+        app.selected_cape_id = Some(cc_id);
+        app.skin_3d_yaw = std::f32::consts::PI - 0.35;
+        app.skin_3d_pitch = 0.12;
+        app.skin_3d_dirty = true;
+    }
+    if let Some(cc) = export_custom_cape {
+        app.export_custom_cape_png(&cc);
+    }
+    if let Some(del_id) = delete_custom_cape_id {
+        app.delete_custom_cape(&del_id);
+    }
+    if let Some((inst_id, pid, mname)) = install_cape_mod {
+        app.install_cape_mod_to_instance(&inst_id, pid, mname);
+    }
 }
 
 fn draw_cape_card(
     ui: &mut egui::Ui,
     label: &str,
+    sub_tag: Option<&str>,
     tex: Option<&egui::TextureHandle>,
     active: bool,
     enabled: bool,
@@ -1289,6 +1501,13 @@ fn draw_cape_card(
                     )
                     .truncate(),
                 );
+                if let Some(sub) = sub_tag {
+                    ui.label(
+                        egui::RichText::new(sub)
+                            .size(9.5)
+                            .color(Palette::TEXT_MUTED),
+                    );
+                }
             });
         })
         .response

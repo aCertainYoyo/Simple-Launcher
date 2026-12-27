@@ -6,10 +6,10 @@ use crate::api::skins::{self, OfficialDefaultSkin, StolenSkin};
 use crate::api::{auth, build_http_client, mojang};
 use crate::launcher::{self, LaunchEvent};
 use crate::models::{
-    Account, AccountKind, DeviceCodePrompt, InstalledMod, Instance, LauncherSettings, LoaderType,
-    LogEntry, LogLevel, MinecraftCape, MinecraftVersionSummary, ModrinthProjectType,
-    ModrinthSearchHit, ModrinthSearchResponse, ModrinthSort, ModrinthVersion, ProgressState,
-    SkinHistoryEntry, SkinVariant,
+    Account, AccountKind, CustomCapeEntry, DeviceCodePrompt, InstalledMod, Instance,
+    LauncherSettings, LoaderType, LogEntry, LogLevel, MinecraftCape, MinecraftVersionSummary,
+    ModrinthProjectType, ModrinthSearchHit, ModrinthSearchResponse, ModrinthSort, ModrinthVersion,
+    ProgressState, SkinHistoryEntry, SkinVariant,
 };
 use crate::storage::Storage;
 use crate::ui;
@@ -218,6 +218,16 @@ pub enum AppMessage {
         cape_name: Option<String>,
         result: Result<Account, String>,
     },
+    MinecraftCapesRemoteFetched {
+        account_id: String,
+        png_bytes: Option<Vec<u8>>,
+    },
+    CapeModInstallFinished {
+        instance_id: String,
+        mod_name: String,
+        instance_name: String,
+        result: Result<Vec<String>, String>,
+    },
     Launch(LaunchEvent),
     UpdateCheckFinished {
         manual: bool,
@@ -347,6 +357,9 @@ pub struct SimpleLauncherApp {
     pub cape_rgba_cache: HashMap<String, Vec<u8>>,
     pub cape_preview_textures: HashMap<String, egui::TextureHandle>,
     pub cape_in_flight: HashSet<String>,
+    pub custom_capes: Vec<CustomCapeEntry>,
+    pub cape_mod_target_instance_id: Option<String>,
+    pub installing_cape_mod_key: Option<String>,
     pub skin_uploading: bool,
 
     pub skin_stealer_query: String,
@@ -417,6 +430,12 @@ impl SimpleLauncherApp {
             settings.azure_client_id = auth::DEFAULT_AZURE_CLIENT_ID.to_string();
         }
         let skin_history = storage.load_skin_history();
+        let custom_capes = storage.load_custom_capes();
+        let default_cape_mod_inst = instances
+            .iter()
+            .find(|i| i.loader != LoaderType::Vanilla)
+            .or_else(|| instances.first())
+            .map(|i| i.id.clone());
 
         if settings.active_account_id.is_none() {
             if let Some(first) = accounts.first() {
@@ -589,6 +608,9 @@ impl SimpleLauncherApp {
             cape_rgba_cache: HashMap::new(),
             cape_preview_textures: HashMap::new(),
             cape_in_flight: HashSet::new(),
+            custom_capes,
+            cape_mod_target_instance_id: default_cape_mod_inst,
+            installing_cape_mod_key: None,
             skin_uploading: false,
             skin_stealer_query: String::new(),
             skin_stealer_loading: false,
@@ -707,11 +729,211 @@ impl SimpleLauncherApp {
         let client = self.http.clone();
         let client_id = self.settings.azure_client_id.clone();
         let tx = self.tx.clone();
+        let acc_clone = acc.clone();
         self.runtime.spawn(async move {
             let res = skins::fetch_account_profile_capes(&client, &client_id, &acc)
                 .await
                 .map_err(|e| e.to_string());
             let _ = tx.send(AppMessage::AccountCapesLoaded(res));
+            // Also check if user has a live custom cape on MinecraftCapes.net
+            if let Ok(maybe_png) =
+                skins::fetch_minecraftcapes_custom_cape(&client, &acc_clone.uuid).await
+            {
+                let _ = tx.send(AppMessage::MinecraftCapesRemoteFetched {
+                    account_id: acc_clone.id,
+                    png_bytes: maybe_png,
+                });
+            }
+        });
+    }
+
+    pub fn ensure_custom_cape_texture(
+        &mut self,
+        ctx: &egui::Context,
+        entry: &CustomCapeEntry,
+    ) -> Option<egui::TextureHandle> {
+        if let Some(tex) = self.cape_preview_textures.get(&entry.id) {
+            return Some(tex.clone());
+        }
+        let path = self.storage.custom_cape_file_path(&entry.id);
+        let bytes = std::fs::read(&path).ok()?;
+        if let Some(rgba64) = skins::decode_cape_to_64x32_rgba(&bytes) {
+            self.cape_rgba_cache.insert(entry.id.clone(), rgba64);
+            if self.selected_cape_id.as_deref() == Some(entry.id.as_str()) {
+                self.skin_3d_dirty = true;
+            }
+        }
+        let (w, h, prev) = skins::render_cape_preview_10x16(&bytes)?;
+        let tex = ctx.load_texture(
+            format!("custom_cape_prev_{}", entry.id),
+            egui::ColorImage::from_rgba_unmultiplied([w, h], &prev),
+            egui::TextureOptions::NEAREST,
+        );
+        self.cape_preview_textures
+            .insert(entry.id.clone(), tex.clone());
+        Some(tex)
+    }
+
+    pub fn upload_custom_cape_dialog(&mut self) {
+        let Some(path) = rfd::FileDialog::new()
+            .add_filter("Cape Image (PNG, JPG, WebP)", &["png", "jpg", "jpeg", "webp"])
+            .pick_file()
+        else {
+            return;
+        };
+
+        let raw = match std::fs::read(&path) {
+            Ok(b) => b,
+            Err(e) => {
+                self.push_toast(format!("Could not read file: {}", e), true);
+                return;
+            }
+        };
+
+        let normalized = match skins::normalize_cape_to_64x32_png(&raw) {
+            Ok(n) => n,
+            Err(e) => {
+                self.push_toast(format!("{}", e), true);
+                return;
+            }
+        };
+
+        let stem = path
+            .file_stem()
+            .map(|s| s.to_string_lossy().to_string())
+            .unwrap_or_else(|| "Custom Cape".to_string());
+
+        match self.storage.record_custom_cape(stem, &normalized) {
+            Ok((entry, updated)) => {
+                self.custom_capes = updated;
+                if let Some(rgba64) = skins::decode_cape_to_64x32_rgba(&normalized) {
+                    self.cape_rgba_cache.insert(entry.id.clone(), rgba64);
+                }
+                self.cape_preview_textures.remove(&entry.id);
+                self.selected_cape_id = Some(entry.id.clone());
+                // Turn 3D character around so user immediately sees their uploaded custom cape!
+                self.skin_3d_yaw = std::f32::consts::PI - 0.35;
+                self.skin_3d_pitch = 0.12;
+                self.skin_3d_dirty = true;
+                self.push_toast(
+                    format!(
+                        "Uploaded custom cape '{}'! Install Capes / MinecraftCapes mod below to wear it in-game.",
+                        entry.name
+                    ),
+                    false,
+                );
+            }
+            Err(e) => {
+                self.push_toast(format!("Failed saving custom cape: {}", e), true);
+            }
+        }
+    }
+
+    pub fn delete_custom_cape(&mut self, id: &str) {
+        if let Ok(updated) = self.storage.delete_custom_cape(id) {
+            self.custom_capes = updated;
+            self.cape_rgba_cache.remove(id);
+            self.cape_preview_textures.remove(id);
+            if self.selected_cape_id.as_deref() == Some(id) {
+                self.selected_cape_id = self
+                    .active_account()
+                    .and_then(|a| a.active_cape())
+                    .map(|c| c.id.clone());
+                self.skin_3d_dirty = true;
+            }
+            self.push_toast("Removed custom cape.", false);
+        }
+    }
+
+    pub fn export_custom_cape_png(&mut self, entry: &CustomCapeEntry) {
+        let src = self.storage.custom_cape_file_path(&entry.id);
+        let Ok(bytes) = std::fs::read(&src) else {
+            self.push_toast("Could not find custom cape file.", true);
+            return;
+        };
+        if let Some(dest) = rfd::FileDialog::new()
+            .set_file_name(format!("{}_cape_64x32.png", entry.name.replace(' ', "_")))
+            .add_filter("Minecraft Cape PNG", &["png"])
+            .save_file()
+        {
+            if std::fs::write(&dest, &bytes).is_ok() {
+                self.push_toast("Saved 64×32 Minecraft cape PNG.", false);
+            }
+        }
+    }
+
+    pub fn instance_has_cape_mod(&self, instance_id: &str, needle: &str) -> bool {
+        let mods_dir = self.storage.instance_mods_dir(instance_id);
+        let Ok(rd) = std::fs::read_dir(mods_dir) else {
+            return false;
+        };
+        let n_low = needle.to_ascii_lowercase();
+        rd.filter_map(|e| e.ok()).any(|e| {
+            let name = e.file_name().to_string_lossy().to_ascii_lowercase();
+            name.ends_with(".jar") && name.contains(&n_low)
+        })
+    }
+
+    pub fn install_cape_mod_to_instance(
+        &mut self,
+        instance_id: &str,
+        project_id: &'static str,
+        mod_name: &'static str,
+    ) {
+        if self.installing_cape_mod_key.is_some() {
+            return;
+        }
+        let Some(inst) = self.instances.iter().find(|i| i.id == instance_id).cloned() else {
+            self.push_toast("Create a Fabric, Forge, or NeoForge instance first.", true);
+            return;
+        };
+        if inst.loader == LoaderType::Vanilla {
+            self.push_toast(
+                "Vanilla instances can't load mods. Pick a Fabric, Forge, or NeoForge instance.",
+                true,
+            );
+            return;
+        }
+
+        let key = format!("{}:{}", instance_id, project_id);
+        self.installing_cape_mod_key = Some(key);
+        let client = self.http.clone();
+        let storage = self.storage.clone();
+        let tx = self.tx.clone();
+        let inst_id = inst.id.clone();
+        let inst_name = inst.name.clone();
+
+        self.runtime.spawn(async move {
+            let res = modrinth::install_project_to_instance(
+                &client,
+                &storage,
+                &inst,
+                project_id,
+                ModrinthProjectType::Mod,
+                None,
+            )
+            .await
+            .map_err(|e| e.to_string());
+
+            // Pre-configure Capes mod config so MinecraftCapes + OptiFine + LabyMod capes work immediately
+            if res.is_ok() && project_id == skins::MODRINTH_CAPES_MOD_ID {
+                if let Ok(dir) = storage.ensure_instance_dirs(&inst_id) {
+                    let cfg = dir.join("config").join("capes.json5");
+                    if !cfg.exists() {
+                        let _ = std::fs::write(
+                            cfg,
+                            "{\n  \"clientCapeType\": \"MINECRAFTCAPES\",\n  \"enableOptifine\": true,\n  \"enableLabyMod\": true,\n  \"enableWynntils\": true,\n  \"enableMinecraftCapesMod\": true,\n  \"enableElytraTexture\": true\n}\n",
+                        );
+                    }
+                }
+            }
+
+            let _ = tx.send(AppMessage::CapeModInstallFinished {
+                instance_id: inst_id,
+                mod_name: mod_name.to_string(),
+                instance_name: inst_name,
+                result: res,
+            });
         });
     }
 
@@ -2644,6 +2866,54 @@ impl SimpleLauncherApp {
                         }
                     }
                 }
+                AppMessage::MinecraftCapesRemoteFetched {
+                    account_id: _,
+                    png_bytes,
+                } => {
+                    if let Some(bytes) = png_bytes {
+                        if let Ok((entry, updated)) = self
+                            .storage
+                            .record_custom_cape("MinecraftCapes (Live)".to_string(), &bytes)
+                        {
+                            self.custom_capes = updated;
+                            if let Some(rgba64) = skins::decode_cape_to_64x32_rgba(&bytes) {
+                                self.cape_rgba_cache.insert(entry.id.clone(), rgba64);
+                            }
+                            self.cape_preview_textures.remove(&entry.id);
+                            if self.selected_cape_id.is_none() {
+                                self.selected_cape_id = Some(entry.id);
+                                self.skin_3d_dirty = true;
+                            }
+                        }
+                    }
+                }
+                AppMessage::CapeModInstallFinished {
+                    instance_id,
+                    mod_name,
+                    instance_name,
+                    result,
+                } => {
+                    self.installing_cape_mod_key = None;
+                    match result {
+                        Ok(files) => {
+                            self.push_toast(
+                                format!("Installed {} into '{}'!", mod_name, instance_name),
+                                false,
+                            );
+                            self.push_log(
+                                LogLevel::System,
+                                format!("Installed {} into '{}': {:?}", mod_name, instance_name, files),
+                            );
+                            if self.active_tab == ActiveTab::InstanceDetail(instance_id.clone()) {
+                                self.scan_current_detail_content(&instance_id);
+                            }
+                        }
+                        Err(e) => {
+                            self.push_toast(format!("Could not install {}: {}", mod_name, e), true);
+                            self.push_log(LogLevel::Error, format!("Cape mod install failed: {}", e));
+                        }
+                    }
+                }
                 AppMessage::Launch(ev) => match ev {
                     LaunchEvent::Progress {
                         title,
@@ -2793,6 +3063,7 @@ impl eframe::App for SimpleLauncherApp {
             || self.default_skins_loading
             || self.capes_loading
             || self.cape_applying
+            || self.installing_cape_mod_key.is_some()
             || !self.installing_modrinth_ids.is_empty()
             || !self.icon_in_flight.is_empty()
             || !self.account_avatar_in_flight.is_empty()

@@ -1,5 +1,11 @@
 # Changelog
 
+## v1.2.4
+
+### What's New
+- **Custom Cape Upload & 3D Preview**: Upload any `64×32` (or `128×64` HD, or plain PNG/JPG/WebP artwork automatically converted to a valid `64×32` Minecraft cape) right inside **Edit Skin & Cape**, save it to your custom capes library, preview it live on your 3D character, and export or sync it to MinecraftCapes.net.
+- **Built-In Capes & MinecraftCapes Mod Support**: One-click **Install MinecraftCapes** (Fabric/Forge/NeoForge) and **Install Capes Mod** (auto-configured for MinecraftCapes, OptiFine, LabyMod, and Mojang capes) right inside the **In-Game Cape** panel, plus automatic syncing of your active MinecraftCapes.net custom cape onto the 3D preview.
+
 ## v1.2.3
 
 ### What's New

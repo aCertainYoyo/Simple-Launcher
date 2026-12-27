@@ -1,4 +1,7 @@
-use crate::models::{Account, InstalledMod, Instance, LauncherSettings, SkinHistoryEntry, SkinVariant};
+use crate::models::{
+    Account, CustomCapeEntry, InstalledMod, Instance, LauncherSettings, SkinHistoryEntry,
+    SkinVariant,
+};
 use anyhow::{Context, Result};
 use directories::ProjectDirs;
 use std::fs;
@@ -100,6 +103,70 @@ impl Storage {
             .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
             .collect();
         self.capes_dir().join(format!("{}.png", safe))
+    }
+
+    pub fn custom_capes_dir(&self) -> PathBuf {
+        self.capes_dir().join("custom")
+    }
+
+    pub fn custom_cape_file_path(&self, id: &str) -> PathBuf {
+        self.custom_capes_dir().join(format!("{}.png", id))
+    }
+
+    pub fn load_custom_capes(&self) -> Vec<CustomCapeEntry> {
+        let path = self.custom_capes_dir().join("custom_capes.json");
+        let mut list: Vec<CustomCapeEntry> = fs::read_to_string(&path)
+            .ok()
+            .and_then(|s| serde_json::from_str(&s).ok())
+            .unwrap_or_default();
+        list.sort_by(|a, b| b.added_at.cmp(&a.added_at));
+        list
+    }
+
+    pub fn save_custom_capes(&self, list: &[CustomCapeEntry]) -> Result<()> {
+        fs::create_dir_all(self.custom_capes_dir())?;
+        let path = self.custom_capes_dir().join("custom_capes.json");
+        fs::write(&path, serde_json::to_string_pretty(list)?)?;
+        Ok(())
+    }
+
+    pub fn record_custom_cape(
+        &self,
+        name: String,
+        png_bytes: &[u8],
+    ) -> Result<(CustomCapeEntry, Vec<CustomCapeEntry>)> {
+        fs::create_dir_all(self.custom_capes_dir())?;
+        let sha = crate::api::skins::sha256_hex(png_bytes);
+        let mut list = self.load_custom_capes();
+        if let Some(existing) = list.iter().find(|c| c.sha256 == sha).cloned() {
+            let p = self.custom_cape_file_path(&existing.id);
+            if !p.is_file() {
+                fs::write(&p, png_bytes)?;
+            }
+            return Ok((existing, list));
+        }
+        let entry = CustomCapeEntry {
+            id: format!("custom_{}", uuid::Uuid::new_v4().simple()),
+            name: if name.trim().is_empty() {
+                "Custom Cape".to_string()
+            } else {
+                name.trim().to_string()
+            },
+            sha256: sha,
+            added_at: chrono::Utc::now(),
+        };
+        fs::write(self.custom_cape_file_path(&entry.id), png_bytes)?;
+        list.insert(0, entry.clone());
+        self.save_custom_capes(&list)?;
+        Ok((entry, list))
+    }
+
+    pub fn delete_custom_cape(&self, id: &str) -> Result<Vec<CustomCapeEntry>> {
+        let mut list = self.load_custom_capes();
+        list.retain(|c| c.id != id);
+        let _ = fs::remove_file(self.custom_cape_file_path(id));
+        self.save_custom_capes(&list)?;
+        Ok(list)
     }
 
     pub fn load_skin_history(&self) -> Vec<SkinHistoryEntry> {
