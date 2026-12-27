@@ -139,7 +139,7 @@
       if (!res.ok) return;
 
       const release = await res.json();
-      const tag = release.tag_name || "v1.2.5";
+      const tag = release.tag_name || "v1.2.6";
       const versionEl = document.getElementById("latest-version");
       if (versionEl) versionEl.textContent = tag;
 

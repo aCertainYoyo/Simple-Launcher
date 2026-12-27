@@ -296,7 +296,7 @@ pub struct SimpleLauncherApp {
     pub export_modal_instance_id: Option<String>,
     pub export_options: ExportOptions,
     pub rename_modal_instance_id: Option<String>,
-    pub rename_draft: String,
+    pub icon_customize_open: bool,
 
     // Sidebar "Playing as" account switcher & real 8x8 pixel avatars
     pub account_switcher_open: bool,
@@ -556,7 +556,7 @@ impl SimpleLauncherApp {
             export_modal_instance_id: None,
             export_options: default_export_opts,
             rename_modal_instance_id: None,
-            rename_draft: String::new(),
+            icon_customize_open: false,
             account_switcher_open: false,
             account_avatar_textures: HashMap::new(),
             account_avatar_in_flight: HashSet::new(),
@@ -1511,6 +1511,19 @@ impl SimpleLauncherApp {
         self.push_toast("Icon reset to default.", false);
     }
 
+    pub fn randomize_instance_icon(&mut self, instance_id: &str) {
+        let len = Palette::INSTANCE_COLORS.len();
+        if let Some(inst) = self.instances.iter_mut().find(|i| i.id == instance_id) {
+            if let Some(rel) = inst.custom_icon.take() {
+                self.storage.clear_instance_custom_icon(instance_id, &rel);
+            }
+            let rand_step = (uuid::Uuid::new_v4().as_bytes()[0] as usize % (len - 1)) + 1;
+            inst.icon_color_idx = (inst.icon_color_idx + rand_step) % len;
+        }
+        self.instance_icon_textures.remove(instance_id);
+        let _ = self.storage.save_instances(&self.instances);
+    }
+
     pub fn active_account(&self) -> Option<&Account> {
         self.settings
             .active_account_id
@@ -1870,9 +1883,10 @@ impl SimpleLauncherApp {
     }
 
     pub fn open_rename_modal(&mut self, instance_id: &str) {
-        if let Some(inst) = self.instances.iter().find(|i| i.id == instance_id) {
-            self.rename_draft = inst.name.clone();
+        if self.instances.iter().any(|i| i.id == instance_id) {
             self.rename_modal_instance_id = Some(instance_id.to_string());
+            self.icon_customize_open = false;
+            self.confirm_delete_instance_id = None;
         }
     }
 

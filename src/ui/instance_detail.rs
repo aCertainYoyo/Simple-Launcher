@@ -7,8 +7,8 @@ use crate::models::{
 use crate::storage::Storage;
 use crate::ui::modrinth::render_versions_modal;
 use crate::ui::theme::{
-    close_icon_button, danger_button, gear_icon_button, green_button, loader_color, panel_card,
-    pill_toggle, row_card, tag_badge, three_dots_menu_button, Palette,
+    close_icon_button, gear_icon_button, green_button, loader_color, panel_card, pill_toggle,
+    row_card, tag_badge, three_dots_menu_button, Palette,
 };
 use eframe::egui::{self, Color32, Margin, Pos2, Rounding, Stroke, Vec2};
 
@@ -153,7 +153,7 @@ pub fn render_instance_detail(app: &mut SimpleLauncherApp, ui: &mut egui::Ui, in
 
             // Vector three-dots (⋮) dropdown menu
             three_dots_menu_button(ui, ("detail_header_menu", &inst.id), 34.0, |ui| {
-                if ui.button("Edit / Rename").clicked() {
+                if ui.button("Edit").clicked() {
                     open_rename = true;
                     ui.close_menu();
                 }
@@ -1668,39 +1668,113 @@ fn render_logs_tab(app: &mut SimpleLauncherApp, ui: &mut egui::Ui) {
         });
 }
 
-fn render_instance_settings_tab(app: &mut SimpleLauncherApp, ui: &mut egui::Ui, idx: usize) {
+/// Modrinth-style General Edit section (Name, Duplicate, Delete instance on left; 96×96 Icon + Upload / Randomize / Customize on right — no Update channel).
+/// Returns `(dirty, duplicate_clicked, delete_confirmed)`.
+fn render_instance_general_edit_block(
+    app: &mut SimpleLauncherApp,
+    ui: &mut egui::Ui,
+    idx: usize,
+) -> (bool, bool, bool) {
     let mut dirty = false;
+    let mut duplicate_clicked = false;
     let mut delete_confirmed = false;
+    let mut upload_icon = false;
+    let mut randomize_icon = false;
+    let mut reset_icon = false;
+
     let inst_snapshot = app.instances[idx].clone();
     let inst_id = inst_snapshot.id.clone();
     let accent =
         Palette::INSTANCE_COLORS[inst_snapshot.icon_color_idx % Palette::INSTANCE_COLORS.len()];
 
-    egui::ScrollArea::vertical().show(ui, |ui| {
-        panel_card().show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.label(egui::RichText::new("General & Icon").size(15.0).strong());
-            ui.add_space(8.0);
+    let right_col_w = 228.0_f32;
+    let left_col_w = (ui.available_width() - right_col_w - 20.0).max(200.0);
 
-            // Prominent icon change row inside Settings
-            let mut upload_icon = false;
-            let mut reset_icon = false;
-            ui.horizontal(|ui| {
-                let icon_size = Vec2::splat(64.0);
-                if let Some(tex) = app.ensure_instance_icon(ui.ctx(), &inst_snapshot) {
+    ui.horizontal_top(|ui| {
+        // ---- LEFT COLUMN: Name + Duplicate ----
+        ui.vertical(|ui| {
+            ui.set_width(left_col_w);
+
+            ui.label(
+                egui::RichText::new("Name")
+                    .size(14.5)
+                    .strong()
+                    .color(Palette::TEXT_PRIMARY),
+            );
+            ui.add_space(4.0);
+            if ui
+                .add_sized(
+                    [left_col_w, 32.0],
+                    egui::TextEdit::singleline(&mut app.instances[idx].name)
+                        .hint_text("Instance name"),
+                )
+                .changed()
+            {
+                dirty = true;
+            }
+
+            ui.add_space(14.0);
+
+            ui.label(
+                egui::RichText::new("Duplicate")
+                    .size(14.5)
+                    .strong()
+                    .color(Palette::TEXT_PRIMARY),
+            );
+            ui.add_space(4.0);
+            if ui
+                .add(
+                    egui::Button::new(
+                        egui::RichText::new("Duplicate")
+                            .size(13.0)
+                            .strong()
+                            .color(Palette::TEXT_PRIMARY),
+                    )
+                    .fill(Palette::BG_ELEVATED)
+                    .stroke(Stroke::new(1.0_f32, Palette::BORDER))
+                    .rounding(Rounding::same(8.0))
+                    .min_size(Vec2::new(108.0, 32.0)),
+                )
+                .clicked()
+            {
+                duplicate_clicked = true;
+            }
+            ui.add_space(4.0);
+            ui.label(
+                egui::RichText::new(
+                    "Creates a copy of this instance, including worlds, configs, mods, etc.",
+                )
+                .size(12.0)
+                .color(Palette::TEXT_SECONDARY),
+            );
+        });
+
+        ui.add_space(16.0);
+
+        // ---- RIGHT COLUMN: 96×96 Icon + Upload / Randomize / Customize ----
+        ui.vertical(|ui| {
+            ui.set_width(right_col_w);
+
+            ui.horizontal_top(|ui| {
+                let icon_size = Vec2::splat(96.0);
+                let icon_resp = if let Some(tex) = app.ensure_instance_icon(ui.ctx(), &inst_snapshot)
+                {
                     ui.add(
                         egui::Image::new(&tex)
                             .fit_to_exact_size(icon_size)
-                            .rounding(Rounding::same(10.0)),
-                    );
+                            .rounding(Rounding::same(14.0))
+                            .sense(egui::Sense::click()),
+                    )
                 } else {
-                    let (icon_rect, _) = ui.allocate_exact_size(icon_size, egui::Sense::hover());
+                    let (icon_rect, resp) =
+                        ui.allocate_exact_size(icon_size, egui::Sense::click());
                     let bg = Color32::from_rgba_unmultiplied(accent.r(), accent.g(), accent.b(), 34);
-                    ui.painter().rect_filled(icon_rect, Rounding::same(10.0), bg);
+                    ui.painter()
+                        .rect_filled(icon_rect, Rounding::same(14.0), bg);
                     ui.painter().rect_stroke(
                         icon_rect,
-                        Rounding::same(10.0),
-                        Stroke::new(1.0_f32, accent),
+                        Rounding::same(14.0),
+                        Stroke::new(1.5_f32, accent),
                     );
                     let letter = inst_snapshot
                         .name
@@ -1713,53 +1787,237 @@ fn render_instance_settings_tab(app: &mut SimpleLauncherApp, ui: &mut egui::Ui, 
                         icon_rect.center(),
                         egui::Align2::CENTER_CENTER,
                         letter,
-                        egui::FontId::proportional(26.0),
+                        egui::FontId::proportional(36.0),
                         accent,
                     );
+                    resp
+                };
+                if icon_resp.hovered() {
+                    ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                }
+                if icon_resp
+                    .on_hover_text("Click to upload a custom icon")
+                    .clicked()
+                {
+                    upload_icon = true;
                 }
 
                 ui.add_space(8.0);
+
                 ui.vertical(|ui| {
-                    ui.label(egui::RichText::new("Instance Icon").strong().size(13.5));
-                    ui.label(
-                        egui::RichText::new("Upload any PNG, JPG, WebP, or GIF image.")
-                            .size(11.5)
-                            .color(Palette::TEXT_MUTED),
-                    );
-                    ui.add_space(4.0);
-                    ui.horizontal(|ui| {
-                        if green_button(ui, "Change Icon...").clicked() {
-                            upload_icon = true;
-                        }
-                        if app.instances[idx].custom_icon.is_some()
-                            && ui.button("Reset to Default").clicked()
-                        {
-                            reset_icon = true;
-                        }
-                    });
+                    ui.spacing_mut().item_spacing.y = 6.0;
+                    let btn_sz = Vec2::new(112.0, 28.0);
+
+                    if ui
+                        .add(
+                            egui::Button::new(
+                                egui::RichText::new("Upload")
+                                    .size(12.5)
+                                    .strong()
+                                    .color(Palette::TEXT_PRIMARY),
+                            )
+                            .fill(Palette::BG_ELEVATED)
+                            .stroke(Stroke::new(1.0_f32, Palette::BORDER))
+                            .rounding(Rounding::same(8.0))
+                            .min_size(btn_sz),
+                        )
+                        .clicked()
+                    {
+                        upload_icon = true;
+                    }
+
+                    if ui
+                        .add(
+                            egui::Button::new(
+                                egui::RichText::new("Randomize")
+                                    .size(12.5)
+                                    .strong()
+                                    .color(Palette::TEXT_PRIMARY),
+                            )
+                            .fill(Palette::BG_ELEVATED)
+                            .stroke(Stroke::new(1.0_f32, Palette::BORDER))
+                            .rounding(Rounding::same(8.0))
+                            .min_size(btn_sz),
+                        )
+                        .clicked()
+                    {
+                        randomize_icon = true;
+                    }
+
+                    let cust_active = app.icon_customize_open;
+                    if ui
+                        .add(
+                            egui::Button::new(
+                                egui::RichText::new("Customize")
+                                    .size(12.5)
+                                    .strong()
+                                    .color(if cust_active {
+                                        Palette::GREEN_BRIGHT
+                                    } else {
+                                        Palette::TEXT_PRIMARY
+                                    }),
+                            )
+                            .fill(if cust_active {
+                                Palette::GREEN_BG
+                            } else {
+                                Palette::BG_ELEVATED
+                            })
+                            .stroke(Stroke::new(
+                                1.0_f32,
+                                if cust_active {
+                                    Palette::GREEN
+                                } else {
+                                    Palette::BORDER
+                                },
+                            ))
+                            .rounding(Rounding::same(8.0))
+                            .min_size(btn_sz),
+                        )
+                        .clicked()
+                    {
+                        app.icon_customize_open = !app.icon_customize_open;
+                    }
                 });
             });
-            if upload_icon {
-                app.pick_custom_icon_for_instance(&inst_id);
-            }
-            if reset_icon {
-                app.reset_custom_icon_for_instance(&inst_id);
-            }
 
-            ui.add_space(10.0);
+            if app.icon_customize_open {
+                ui.add_space(8.0);
+                ui.horizontal(|ui| {
+                    for (c_idx, col) in Palette::INSTANCE_COLORS.iter().enumerate() {
+                        let (r, resp) =
+                            ui.allocate_exact_size(Vec2::splat(22.0), egui::Sense::click());
+                        ui.painter()
+                            .rect_filled(r.shrink(2.0), Rounding::same(5.0), *col);
+                        let is_sel = app.instances[idx].icon_color_idx == c_idx
+                            && app.instances[idx].custom_icon.is_none();
+                        if is_sel {
+                            ui.painter().rect_stroke(
+                                r,
+                                Rounding::same(6.0),
+                                Stroke::new(1.5_f32, Color32::WHITE),
+                            );
+                        }
+                        if resp.hovered() {
+                            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                        }
+                        if resp.clicked() {
+                            if let Some(rel) = app.instances[idx].custom_icon.take() {
+                                app.storage.clear_instance_custom_icon(&inst_id, &rel);
+                            }
+                            app.instance_icon_textures.remove(&inst_id);
+                            app.instances[idx].icon_color_idx = c_idx;
+                            dirty = true;
+                        }
+                    }
+                    if app.instances[idx].custom_icon.is_some()
+                        && ui.small_button("Reset").clicked()
+                    {
+                        reset_icon = true;
+                    }
+                });
+            }
+        });
+    });
 
-            ui.horizontal(|ui| {
-                ui.label("Name:");
-                if ui
-                    .add_sized(
-                        [320.0, 28.0],
-                        egui::TextEdit::singleline(&mut app.instances[idx].name),
+    ui.add_space(16.0);
+
+    // ---- Delete instance block (matching reference screenshot) ----
+    ui.label(
+        egui::RichText::new("Delete instance")
+            .size(14.5)
+            .strong()
+            .color(Palette::TEXT_PRIMARY),
+    );
+    ui.add_space(6.0);
+    ui.horizontal(|ui| {
+        if app.confirm_delete_instance_id.as_deref() == Some(&inst_id) {
+            if ui
+                .add(
+                    egui::Button::new(
+                        egui::RichText::new("Confirm delete")
+                            .size(13.0)
+                            .strong()
+                            .color(Color32::from_rgb(20, 12, 14)),
                     )
-                    .changed()
-                {
-                    dirty = true;
-                }
-            });
+                    .fill(Color32::from_rgb(255, 86, 102))
+                    .stroke(Stroke::new(1.0_f32, Color32::from_rgb(255, 118, 130)))
+                    .rounding(Rounding::same(8.0))
+                    .min_size(Vec2::new(132.0, 32.0)),
+                )
+                .clicked()
+            {
+                delete_confirmed = true;
+            }
+            if ui
+                .add_sized([76.0, 32.0], egui::Button::new("Cancel"))
+                .clicked()
+            {
+                app.confirm_delete_instance_id = None;
+            }
+        } else if ui
+            .add(
+                egui::Button::new(
+                    egui::RichText::new("Delete instance")
+                        .size(13.0)
+                        .strong()
+                        .color(Color32::from_rgb(20, 12, 14)),
+                )
+                .fill(Color32::from_rgb(255, 86, 102))
+                .stroke(Stroke::new(1.0_f32, Color32::from_rgb(255, 118, 130)))
+                .rounding(Rounding::same(8.0))
+                .min_size(Vec2::new(136.0, 32.0)),
+            )
+            .clicked()
+        {
+            app.confirm_delete_instance_id = Some(inst_id.clone());
+        }
+    });
+    ui.add_space(5.0);
+    ui.label(
+        egui::RichText::new(
+            "Permanently deletes an instance from your device, including your worlds, configs, and all installed content. Be careful, as once you delete an instance there is no way to recover it.",
+        )
+        .size(12.0)
+        .color(Palette::TEXT_SECONDARY),
+    );
+
+    if upload_icon {
+        app.pick_custom_icon_for_instance(&inst_id);
+    }
+    if randomize_icon {
+        app.randomize_instance_icon(&inst_id);
+    }
+    if reset_icon {
+        app.reset_custom_icon_for_instance(&inst_id);
+    }
+
+    (dirty, duplicate_clicked, delete_confirmed)
+}
+
+fn render_instance_settings_tab(app: &mut SimpleLauncherApp, ui: &mut egui::Ui, idx: usize) {
+    let mut dirty = false;
+    let mut duplicate_clicked = false;
+    let mut delete_confirmed = false;
+    let inst_id = app.instances[idx].id.clone();
+
+    egui::ScrollArea::vertical().show(ui, |ui| {
+        panel_card().show(ui, |ui| {
+            ui.set_width(ui.available_width());
+
+            let (d, dup, del) = render_instance_general_edit_block(app, ui, idx);
+            if d {
+                dirty = true;
+            }
+            if dup {
+                duplicate_clicked = true;
+            }
+            if del {
+                delete_confirmed = true;
+            }
+
+            ui.add_space(12.0);
+            ui.separator();
+            ui.add_space(8.0);
 
             ui.horizontal(|ui| {
                 ui.label("Notes:");
@@ -1915,32 +2173,14 @@ fn render_instance_settings_tab(app: &mut SimpleLauncherApp, ui: &mut egui::Ui, 
                 dirty = true;
                 app.push_toast("Saved.", false);
             }
-
-            ui.add_space(14.0);
-            ui.separator();
-            ui.add_space(8.0);
-
-            ui.horizontal(|ui| {
-                if app.confirm_delete_instance_id.as_deref() == Some(&inst_id) {
-                    ui.label(
-                        egui::RichText::new("Delete this instance and all its files?")
-                            .color(Palette::WARN),
-                    );
-                    if danger_button(ui, "Confirm Delete").clicked() {
-                        delete_confirmed = true;
-                    }
-                    if ui.button("Cancel").clicked() {
-                        app.confirm_delete_instance_id = None;
-                    }
-                } else if danger_button(ui, "Delete Instance").clicked() {
-                    app.confirm_delete_instance_id = Some(inst_id.clone());
-                }
-            });
         });
     });
 
     if dirty {
         let _ = app.storage.save_instances(&app.instances);
+    }
+    if duplicate_clicked {
+        app.duplicate_instance(&inst_id);
     }
     if delete_confirmed {
         app.delete_instance(&inst_id);
@@ -2130,52 +2370,52 @@ pub fn render_export_and_rename_modals(app: &mut SimpleLauncherApp, ctx: &egui::
         }
     }
 
-    // 2. Quick Rename Modal (from ⋮ -> Edit / Rename)
+    // 2. Edit Instance Modal (from ⋮ -> Edit — matches reference screenshot without Update channel)
     if let Some(inst_id) = app.rename_modal_instance_id.clone() {
-        let mut open = true;
-        let mut save = false;
-        egui::Window::new("Rename Instance")
-            .open(&mut open)
-            .collapsible(false)
-            .resizable(false)
-            .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
-            .fixed_size(Vec2::new(360.0, 125.0))
-            .show(ctx, |ui| {
-                ui.label(
-                    egui::RichText::new("Instance Name")
-                        .size(12.0)
-                        .color(Palette::TEXT_SECONDARY),
-                );
-                let resp = ui.add_sized(
-                    [ui.available_width(), 28.0],
-                    egui::TextEdit::singleline(&mut app.rename_draft),
-                );
-                if resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
-                    save = true;
-                }
-                ui.add_space(12.0);
-                ui.horizontal(|ui| {
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if green_button(ui, "Save").clicked() {
-                            save = true;
-                        }
-                        if ui.button("Cancel").clicked() {
-                            app.rename_modal_instance_id = None;
-                        }
+        if let Some(idx) = app.instances.iter().position(|i| i.id == inst_id) {
+            let mut open = true;
+            let mut dirty = false;
+            let mut duplicate_clicked = false;
+            let mut delete_confirmed = false;
+
+            egui::Window::new("Edit Instance")
+                .open(&mut open)
+                .collapsible(false)
+                .resizable(false)
+                .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
+                .fixed_size(Vec2::new(620.0, 320.0))
+                .show(ctx, |ui| {
+                    let (d, dup, del) = render_instance_general_edit_block(app, ui, idx);
+                    dirty = d;
+                    duplicate_clicked = dup;
+                    delete_confirmed = del;
+
+                    ui.add_space(12.0);
+                    ui.separator();
+                    ui.add_space(6.0);
+                    ui.horizontal(|ui| {
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if green_button(ui, "Done").clicked() {
+                                dirty = true;
+                                app.rename_modal_instance_id = None;
+                            }
+                        });
                     });
                 });
-            });
-        if save {
-            let trimmed = app.rename_draft.trim().to_string();
-            if !trimmed.is_empty() {
-                if let Some(inst) = app.instances.iter_mut().find(|i| i.id == inst_id) {
-                    inst.name = trimmed;
-                }
+
+            if dirty {
                 let _ = app.storage.save_instances(&app.instances);
-                app.push_toast("Instance renamed.", false);
             }
-            app.rename_modal_instance_id = None;
-        } else if !open {
+            if duplicate_clicked {
+                app.duplicate_instance(&inst_id);
+            }
+            if delete_confirmed {
+                app.rename_modal_instance_id = None;
+                app.delete_instance(&inst_id);
+            } else if !open {
+                app.rename_modal_instance_id = None;
+            }
+        } else {
             app.rename_modal_instance_id = None;
         }
     }

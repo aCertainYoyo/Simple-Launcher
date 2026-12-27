@@ -344,7 +344,7 @@ pub fn render_home(app: &mut SimpleLauncherApp, ui: &mut egui::Ui) {
                                                     ("home_inst_menu", &inst.id),
                                                     28.0,
                                                     |ui| {
-                                                        if ui.button("Edit / Rename").clicked() {
+                                                        if ui.button("Edit").clicked() {
                                                             rename_id = Some(inst.id.clone());
                                                             ui.close_menu();
                                                         }

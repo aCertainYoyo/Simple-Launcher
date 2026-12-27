@@ -1,5 +1,10 @@
 # Changelog
 
+## v1.2.6
+
+### What's New
+- **Redesigned Edit Instance & Settings Layout**: Clicking **Edit** (from any `⋮` menu) or opening Instance **Settings** now displays the clean 2-column Modrinth-style editor with **Name**, **Duplicate**, **Delete instance**, and the large **96×96 Icon** preview alongside **Upload**, **Randomize**, and **Customize** controls (with no Update channel clutter).
+
 ## v1.2.5
 
 ### What's New
