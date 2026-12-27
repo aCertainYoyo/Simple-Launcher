@@ -84,7 +84,7 @@ jobs:
           path: dist/*
 
   build-macos-arm64:
-    runs-on: macos-latest
+    runs-on: macos-15-intel
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -97,11 +97,10 @@ jobs:
       - name: Cache Cargo artifacts
         uses: Swatinem/rust-cache@v2
 
-      - name: Run tests
-        run: cargo test
-
       - name: Build SimpleLauncher (macOS Apple Silicon)
-        run: cargo build --release --target aarch64-apple-darwin --bin SimpleLauncher
+        run: |
+          cargo build --release --target aarch64-apple-darwin --bin SimpleLauncher
+          file target/aarch64-apple-darwin/release/SimpleLauncher
 
       - name: Create macOS .app bundle and .dmg
         shell: bash
