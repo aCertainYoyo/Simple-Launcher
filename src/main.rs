@@ -5,6 +5,7 @@ mod app;
 mod launcher;
 mod models;
 mod storage;
+mod token_store;
 mod ui;
 mod updater;
 

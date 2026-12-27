@@ -3,10 +3,9 @@ use crate::api::{download_file, HashCheck};
 use anyhow::{anyhow, Context, Result};
 use reqwest::Client;
 use serde::Deserialize;
-#[cfg(target_os = "windows")]
 use sha2::Digest as _;
-#[cfg(target_os = "windows")]
 use std::fs;
+use std::path::Path;
 #[cfg(target_os = "windows")]
 use std::path::PathBuf;
 #[cfg(target_os = "windows")]
@@ -69,6 +68,21 @@ pub fn is_newer_version(current: &str, latest: &str) -> bool {
     }
 }
 
+/// Validates and extracts a strict 64-hex-character SHA-256 digest from a `.sha256` checksum file.
+pub fn parse_sha256_checksum(content: &str) -> Result<String> {
+    let trimmed = content.trim_start_matches('\u{feff}').trim();
+    let digest = trimmed
+        .split_whitespace()
+        .next()
+        .ok_or_else(|| anyhow!("Update aborted: .sha256 checksum file is empty."))?;
+    if digest.len() != 64 || !digest.chars().all(|c| c.is_ascii_hexdigit()) {
+        return Err(anyhow!(
+            "Update aborted: .sha256 checksum file contains an invalid digest."
+        ));
+    }
+    Ok(digest.to_ascii_lowercase())
+}
+
 /// Checks GitHub Releases (`GET /repos/<owner>/<repo>/releases/latest`) for a newer version.
 /// Returns `Ok(None)` if already up-to-date or if the repository has no releases published yet.
 pub async fn check_for_update(client: &Client, repo: &str) -> Result<Option<UpdateInfo>> {
@@ -85,12 +99,14 @@ pub async fn check_for_update(client: &Client, repo: &str) -> Result<Option<Upda
         .await
         .context("Failed to contact GitHub Releases API")?;
 
-    // 404 simply means no releases have been published yet
     if resp.status() == reqwest::StatusCode::NOT_FOUND {
         return Ok(None);
     }
     if !resp.status().is_success() {
-        return Err(anyhow!("GitHub Releases API returned HTTP {}", resp.status()));
+        return Err(anyhow!(
+            "GitHub Releases API returned HTTP {}",
+            resp.status()
+        ));
     }
 
     let release: GitHubRelease = resp.json().await?;
@@ -102,9 +118,11 @@ pub async fn check_for_update(client: &Client, repo: &str) -> Result<Option<Upda
         return Ok(None);
     }
 
-    // Select the right release asset for the current OS + CPU architecture
     let (chosen, is_setup) = select_platform_asset(&release.assets).ok_or_else(|| {
-        anyhow!("No compatible download asset found in release {}", release.tag_name)
+        anyhow!(
+            "No compatible download asset found in release {}",
+            release.tag_name
+        )
     })?;
 
     let sha256_name = format!("{}.sha256", chosen.name.to_ascii_lowercase());
@@ -137,8 +155,9 @@ pub async fn check_for_update(client: &Client, repo: &str) -> Result<Option<Upda
     }))
 }
 
-/// Downloads the release asset (with optional SHA-256 verification) and launches the atomic self-updater
-/// on Windows, or opens the release download directly on macOS/Linux.
+/// Downloads the release asset with mandatory SHA-256 verification and launches the atomic self-updater
+/// on Windows, or opens the verified release download on macOS/Linux.
+/// Aborts immediately if the release is missing its `.sha256` checksum asset or if the digest is invalid.
 pub async fn download_and_stage_update<F>(
     client: &Client,
     update: &UpdateInfo,
@@ -147,9 +166,30 @@ pub async fn download_and_stage_update<F>(
 where
     F: Fn(&str, f32),
 {
+    let sum_url = update.sha256_url.as_deref().ok_or_else(|| {
+        anyhow!(
+            "Update aborted: release {} is missing its required .sha256 checksum file.",
+            update.tag_name
+        )
+    })?;
+
+    on_progress("Fetching release SHA-256 checksum...", 0.08);
+    let sum_text = client
+        .get(sum_url)
+        .send()
+        .await
+        .context("Update aborted: failed to download .sha256 checksum file")?
+        .error_for_status()
+        .context("Update aborted: .sha256 checksum file returned an HTTP error")?
+        .text()
+        .await
+        .context("Update aborted: failed reading .sha256 checksum file")?;
+
+    let expected_sha256 = parse_sha256_checksum(&sum_text)?;
+
     #[cfg(not(target_os = "windows"))]
     {
-        let _ = client;
+        let _ = expected_sha256;
         on_progress(&format!("Opening {} download...", update.asset_name), 0.9);
         open::that(&update.download_url)
             .or_else(|_| open::that(&update.html_url))
@@ -159,27 +199,12 @@ where
 
     #[cfg(target_os = "windows")]
     {
-        let expected_sha256 = if let Some(ref sum_url) = update.sha256_url {
-            on_progress("Fetching release checksum...", 0.08);
-            let text = client
-                .get(sum_url)
-                .send()
-                .await?
-                .error_for_status()?
-                .text()
-                .await?;
-            text.split_whitespace().next().map(String::from)
-        } else {
-            None
-        };
-
         if update.is_setup_installer {
             let dest = std::env::temp_dir().join(&update.asset_name);
             on_progress(&format!("Downloading {}...", update.asset_name), 0.25);
             download_file(client, &update.download_url, &dest, HashCheck::None).await?;
-            if let Some(ref exp) = expected_sha256 {
-                verify_sha256(&dest, exp)?;
-            }
+            on_progress("Verifying SHA-256 checksum...", 0.85);
+            verify_sha256(&dest, &expected_sha256)?;
             on_progress("Launching installer...", 0.95);
             Command::new(&dest)
                 .args(["--silent", "--launch"])
@@ -189,7 +214,8 @@ where
         }
 
         // In-place binary replacement
-        let current_exe = std::env::current_exe().context("Could not determine current exe path")?;
+        let current_exe =
+            std::env::current_exe().context("Could not determine current exe path")?;
         let exe_dir = current_exe
             .parent()
             .ok_or_else(|| anyhow!("Invalid executable directory"))?;
@@ -198,10 +224,8 @@ where
         on_progress(&format!("Downloading {}...", update.asset_name), 0.25);
         download_file(client, &update.download_url, &staged_exe, HashCheck::None).await?;
 
-        if let Some(ref exp) = expected_sha256 {
-            on_progress("Verifying SHA-256 checksum...", 0.85);
-            verify_sha256(&staged_exe, exp)?;
-        }
+        on_progress("Verifying SHA-256 checksum...", 0.85);
+        verify_sha256(&staged_exe, &expected_sha256)?;
 
         on_progress("Applying update and restarting...", 0.95);
         spawn_windows_self_replace(&current_exe, &staged_exe, &update.version)?;
@@ -214,11 +238,16 @@ fn select_platform_asset(assets: &[GitHubAsset]) -> Option<(&GitHubAsset, bool)>
     {
         let portable = assets.iter().find(|a| {
             let l = a.name.to_ascii_lowercase();
-            l.ends_with(".exe") && l.contains("arm64") && !l.contains("setup") && !l.contains("installer")
+            l.ends_with(".exe")
+                && l.contains("arm64")
+                && !l.contains("setup")
+                && !l.contains("installer")
         });
         let setup = assets.iter().find(|a| {
             let l = a.name.to_ascii_lowercase();
-            l.ends_with(".exe") && l.contains("arm64") && (l.contains("setup") || l.contains("installer"))
+            l.ends_with(".exe")
+                && l.contains("arm64")
+                && (l.contains("setup") || l.contains("installer"))
         });
         return match (portable, setup) {
             (Some(a), _) => Some((a, false)),
@@ -263,14 +292,22 @@ fn select_platform_asset(assets: &[GitHubAsset]) -> Option<(&GitHubAsset, bool)>
         return assets
             .iter()
             .find(|a| a.name.to_ascii_lowercase().ends_with(".appimage"))
-            .or_else(|| assets.iter().find(|a| a.name.to_ascii_lowercase().ends_with(".deb")))
-            .or_else(|| assets.iter().find(|a| a.name.to_ascii_lowercase().ends_with(".rpm")))
+            .or_else(|| {
+                assets
+                    .iter()
+                    .find(|a| a.name.to_ascii_lowercase().ends_with(".deb"))
+            })
+            .or_else(|| {
+                assets
+                    .iter()
+                    .find(|a| a.name.to_ascii_lowercase().ends_with(".rpm"))
+            })
             .map(|a| (a, false));
     }
 }
 
-#[cfg(target_os = "windows")]
-fn verify_sha256(path: &PathBuf, expected: &str) -> Result<()> {
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+pub fn verify_sha256(path: &Path, expected: &str) -> Result<()> {
     let bytes = fs::read(path)?;
     let mut hasher = sha2::Sha256::new();
     hasher.update(&bytes);
@@ -298,7 +335,6 @@ fn spawn_windows_self_replace(
     let cur_str = current_exe.to_string_lossy();
     let new_str = staged_exe.to_string_lossy();
 
-    // Wait for running PID to exit, replace exe, update Windows Uninstall DisplayVersion if present, relaunch, self-delete.
     let script = format!(
         "@echo off\r\n\
          setlocal\r\n\
@@ -342,5 +378,46 @@ mod tests {
         assert!(is_newer_version("1.2.9", "v2.0.0"));
         assert!(!is_newer_version("1.0.0", "v1.0.0"));
         assert!(!is_newer_version("1.2.0", "v1.1.9"));
+    }
+
+    #[test]
+    fn test_parse_sha256_checksum_validation() {
+        let valid_hex = "a".repeat(64);
+        assert_eq!(
+            parse_sha256_checksum(&format!("{}  SimpleLauncher.exe\n", valid_hex)).unwrap(),
+            valid_hex
+        );
+        assert!(parse_sha256_checksum("").is_err());
+        assert!(parse_sha256_checksum("deadbeef  SimpleLauncher.exe").is_err());
+        assert!(parse_sha256_checksum(&"z".repeat(64)).is_err());
+    }
+
+    #[test]
+    fn test_verify_sha256_mismatch_removes_file() {
+        let tmp = std::env::temp_dir().join(format!("sl_upd_chk_{}.bin", uuid::Uuid::new_v4()));
+        fs::write(&tmp, b"fake-update-binary").unwrap();
+        let bad_hash = "0".repeat(64);
+        assert!(verify_sha256(&tmp, &bad_hash).is_err());
+        assert!(!tmp.exists(), "tampered update file must be deleted");
+    }
+
+    #[tokio::test]
+    async fn test_updater_aborts_when_sha256_is_missing() {
+        let client = crate::api::build_http_client().unwrap();
+        let upd = UpdateInfo {
+            version: "9.9.9".to_string(),
+            tag_name: "v9.9.9".to_string(),
+            title: "Test".to_string(),
+            notes: String::new(),
+            html_url: "https://example.invalid".to_string(),
+            download_url: "https://example.invalid/SimpleLauncher.exe".to_string(),
+            asset_name: "SimpleLauncher.exe".to_string(),
+            is_setup_installer: false,
+            sha256_url: None,
+        };
+        let err = download_and_stage_update(&client, &upd, |_, _| {})
+            .await
+            .expect_err("updater must abort when .sha256 is missing");
+        assert!(err.to_string().contains(".sha256"));
     }
 }

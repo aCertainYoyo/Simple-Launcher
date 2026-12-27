@@ -277,16 +277,82 @@ impl Storage {
 
     pub fn load_accounts(&self) -> Vec<Account> {
         let path = self.root.join("accounts.json");
-        fs::read_to_string(&path)
+        let mut accounts: Vec<Account> = fs::read_to_string(&path)
             .ok()
             .and_then(|s| serde_json::from_str(&s).ok())
-            .unwrap_or_default()
+            .unwrap_or_default();
+
+        let store = crate::token_store::TokenStore::new(self.root.clone());
+        let mut migrated_plaintext = false;
+
+        for acc in &mut accounts {
+            let has_legacy_plaintext = acc
+                .access_token
+                .as_deref()
+                .map(|s| !s.is_empty())
+                .unwrap_or(false)
+                || acc
+                    .refresh_token
+                    .as_deref()
+                    .map(|s| !s.is_empty())
+                    .unwrap_or(false);
+
+            if has_legacy_plaintext {
+                if store
+                    .store_account_tokens(
+                        &acc.id,
+                        acc.access_token.as_deref(),
+                        acc.refresh_token.as_deref(),
+                    )
+                    .is_ok()
+                {
+                    migrated_plaintext = true;
+                }
+            } else {
+                let (access, refresh) = store.load_account_tokens(&acc.id);
+                acc.access_token = access;
+                acc.refresh_token = refresh;
+            }
+        }
+
+        // Scrub legacy plaintext tokens from accounts.json immediately after migrating to OS keychain / encrypted vault
+        if migrated_plaintext {
+            let _ = self.write_accounts_metadata_only(&accounts);
+        }
+
+        accounts
     }
 
     pub fn save_accounts(&self, accounts: &[Account]) -> Result<()> {
+        let store = crate::token_store::TokenStore::new(self.root.clone());
+        for acc in accounts {
+            store.store_account_tokens(
+                &acc.id,
+                acc.access_token.as_deref(),
+                acc.refresh_token.as_deref(),
+            )?;
+        }
+        self.write_accounts_metadata_only(accounts)
+    }
+
+    pub fn delete_account_tokens(&self, account_id: &str) {
+        let store = crate::token_store::TokenStore::new(self.root.clone());
+        store.delete_account_tokens(account_id);
+    }
+
+    fn write_accounts_metadata_only(&self, accounts: &[Account]) -> Result<()> {
         let path = self.root.join("accounts.json");
-        let data = serde_json::to_string_pretty(accounts)?;
-        fs::write(&path, data)?;
+        let sanitized: Vec<Account> = accounts
+            .iter()
+            .map(|a| {
+                let mut copy = a.clone();
+                copy.access_token = None;
+                copy.refresh_token = None;
+                copy
+            })
+            .collect();
+        let data = serde_json::to_string_pretty(&sanitized)?;
+        crate::token_store::write_private_file(&path, data.as_bytes())?;
         Ok(())
     }
 
@@ -536,6 +602,55 @@ mod icon_tests {
 
         storage.clear_instance_custom_icon("inst1", &rel);
         assert!(!saved.exists());
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn test_accounts_migrate_legacy_plaintext_and_never_store_tokens_in_json() {
+        let tmp = std::env::temp_dir().join(format!("sl_acc_mig_{}", uuid::Uuid::new_v4()));
+        let storage = Storage::with_root(tmp.clone()).unwrap();
+
+        let acc_id = format!("mig-acc-{}", uuid::Uuid::new_v4());
+        let big_access = format!("eyJ.legacy.access.{}", "X".repeat(2800));
+        let big_refresh = format!("M.C500.legacy.refresh.{}", "Y".repeat(1700));
+
+        // Simulate a legacy plaintext accounts.json on disk
+        let legacy = vec![Account {
+            id: acc_id.clone(),
+            username: "TestPlayer".to_string(),
+            uuid: "5627dd98-e6be-3c21-b8a8-e92344183641".to_string(),
+            kind: crate::models::AccountKind::Microsoft,
+            access_token: Some(big_access.clone()),
+            refresh_token: Some(big_refresh.clone()),
+            expires_at: None,
+            xuid: None,
+            skin_url: None,
+            capes: Vec::new(),
+        }];
+        fs::write(
+            tmp.join("accounts.json"),
+            serde_json::to_string_pretty(&legacy).unwrap(),
+        )
+        .unwrap();
+
+        // 1. Loading migrates plaintext tokens out of accounts.json into OS keychain / encrypted vault
+        let loaded = storage.load_accounts();
+        assert_eq!(loaded.len(), 1);
+        assert_eq!(loaded[0].access_token.as_deref(), Some(big_access.as_str()));
+        assert_eq!(loaded[0].refresh_token.as_deref(), Some(big_refresh.as_str()));
+
+        // 2. Plaintext copies MUST be gone from accounts.json immediately
+        let raw_json = fs::read_to_string(tmp.join("accounts.json")).unwrap();
+        assert!(!raw_json.contains("eyJ.legacy.access"));
+        assert!(!raw_json.contains("M.C500.legacy.refresh"));
+
+        // 3. Subsequent load hydrates tokens cleanly from secure store
+        let reloaded = storage.load_accounts();
+        assert_eq!(reloaded[0].access_token.as_deref(), Some(big_access.as_str()));
+        assert_eq!(reloaded[0].refresh_token.as_deref(), Some(big_refresh.as_str()));
+
+        // 4. Clean up OS keychain entries
+        storage.delete_account_tokens(&acc_id);
         let _ = fs::remove_dir_all(&tmp);
     }
 }

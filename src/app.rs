@@ -2244,6 +2244,7 @@ impl SimpleLauncherApp {
     }
 
     pub fn remove_account(&mut self, id: &str) {
+        self.storage.delete_account_tokens(id);
         self.accounts.retain(|a| a.id != id);
         if self.settings.active_account_id.as_deref() == Some(id) {
             self.settings.active_account_id = self.accounts.first().map(|a| a.id.clone());
@@ -2666,6 +2667,15 @@ impl SimpleLauncherApp {
                             let id = acc.id.clone();
                             let uuid = acc.uuid.clone();
                             let active_cape = acc.active_cape().map(|c| c.id.clone());
+                            let replaced_ids: Vec<String> = self
+                                .accounts
+                                .iter()
+                                .filter(|a| a.uuid == acc.uuid && a.id != acc.id)
+                                .map(|a| a.id.clone())
+                                .collect();
+                            for old_id in replaced_ids {
+                                self.storage.delete_account_tokens(&old_id);
+                            }
                             self.accounts.retain(|a| a.uuid != acc.uuid);
                             self.accounts.push(acc);
                             self.settings.active_account_id = Some(id.clone());

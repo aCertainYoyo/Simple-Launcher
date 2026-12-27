@@ -1,6 +1,6 @@
 [package]
 name = "simple-launcher"
-version = "1.2.6"
+version = "1.2.7"
 edition = "2021"
 description = "Simple Launcher — A fast, clean Minecraft launcher with Modrinth search, skin editor & stealer, modpack import, and popout Microsoft sign-in"
 license = "MIT"
@@ -42,6 +42,7 @@ rfd = "0.15"
 anyhow = "1"
 urlencoding = "2"
 base64 = "0.22"
+keyring = { version = "3", features = ["windows-native", "apple-native", "sync-secret-service", "crypto-rust"] }
 
 [profile.release]
 opt-level = 3

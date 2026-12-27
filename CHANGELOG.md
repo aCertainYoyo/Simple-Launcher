@@ -1,5 +1,11 @@
 # Changelog
 
+## v1.2.7
+
+### What's New
+- **OS Keychain Token Storage**: Microsoft access and refresh tokens are now stored securely in your operating system's native keychain (**Windows Credential Manager**, **macOS Keychain**, or **Linux Secret Service**) via `keyring` instead of `accounts.json`, with automatic chunking for long JWTs to handle Windows Credential Manager size limits, automatic fallback to an authenticated `0600` encrypted local vault on Linux systems without a Secret Service daemon, and automatic one-time migration that scrubs any legacy plaintext tokens from `accounts.json`.
+- **Mandatory Updater SHA-256 Verification**: The built-in updater now strictly aborts if a release is missing its `.sha256` checksum asset, has a malformed digest, or fails SHA-256 verification.
+
 ## v1.2.6
 
 ### What's New
