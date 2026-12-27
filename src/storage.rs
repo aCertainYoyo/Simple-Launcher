@@ -244,6 +244,64 @@ impl Storage {
         }
         Ok(())
     }
+
+    /// Loads any supported image file (`png`, `jpg`, `webp`, `gif`), square-crops & resizes to 128×128 PNG,
+    /// and saves it inside `instances/<instance_id>/icon.png`. Returns `"icon.png"`.
+    pub fn set_instance_custom_icon(&self, instance_id: &str, src_path: &Path) -> Result<String> {
+        let bytes = fs::read(src_path)
+            .with_context(|| format!("Failed reading icon image {}", src_path.display()))?;
+        self.save_instance_icon_bytes(instance_id, &bytes)
+    }
+
+    pub fn save_instance_icon_bytes(&self, instance_id: &str, raw_bytes: &[u8]) -> Result<String> {
+        let img = image::load_from_memory(raw_bytes)
+            .context("Unsupported image format (use PNG, JPG, WebP, or GIF)")?;
+        let resized = img.resize_to_fill(128, 128, image::imageops::FilterType::Lanczos3);
+        let dir = self.ensure_instance_dirs(instance_id)?;
+        let out_path = dir.join("icon.png");
+        resized
+            .save_with_format(&out_path, image::ImageFormat::Png)
+            .with_context(|| format!("Failed saving custom icon to {}", out_path.display()))?;
+        Ok("icon.png".to_string())
+    }
+
+    pub fn instance_custom_icon_path(&self, instance_id: &str, rel_name: &str) -> PathBuf {
+        self.instance_dir(instance_id).join(rel_name)
+    }
+
+    pub fn clear_instance_custom_icon(&self, instance_id: &str, rel_name: &str) {
+        let p = self.instance_custom_icon_path(instance_id, rel_name);
+        if p.is_file() {
+            let _ = fs::remove_file(p);
+        }
+    }
+}
+
+#[cfg(test)]
+mod icon_tests {
+    use super::*;
+
+    #[test]
+    fn test_custom_icon_save_resize_and_clear() {
+        let tmp = std::env::temp_dir().join(format!("sl_icon_test_{}", uuid::Uuid::new_v4()));
+        let storage = Storage::with_root(tmp.clone()).unwrap();
+        let src_png = tmp.join("upload.png");
+        let img = image::RgbaImage::from_pixel(300, 180, image::Rgba([80, 200, 120, 255]));
+        img.save(&src_png).unwrap();
+
+        let rel = storage.set_instance_custom_icon("inst1", &src_png).unwrap();
+        assert_eq!(rel, "icon.png");
+
+        let saved = storage.instance_custom_icon_path("inst1", &rel);
+        assert!(saved.is_file());
+        let decoded = image::open(&saved).unwrap();
+        assert_eq!(decoded.width(), 128);
+        assert_eq!(decoded.height(), 128);
+
+        storage.clear_instance_custom_icon("inst1", &rel);
+        assert!(!saved.exists());
+        let _ = fs::remove_dir_all(&tmp);
+    }
 }
 
 #[derive(Default)]

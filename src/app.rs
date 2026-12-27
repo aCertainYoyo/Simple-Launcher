@@ -1,12 +1,12 @@
-use crate::api::curseforge::{self, CurseForgeSearchQuery};
+use crate::api::cf_import::{self, CurseForgeImportReport, LocalPackKind};
 use crate::api::loaders::{self, LoaderVersionOption};
 use crate::api::modrinth::{self, ModrinthSearchQuery};
 use crate::api::{auth, build_http_client, mojang};
 use crate::launcher::{self, LaunchEvent};
 use crate::models::{
-    Account, ContentProvider, DeviceCodePrompt, InstalledMod, Instance, LauncherSettings,
-    LoaderType, LogEntry, LogLevel, MinecraftVersionSummary, ModrinthProjectType, ModrinthSort,
-    ProgressState, SearchSource, UnifiedSearchHit, UnifiedVersion,
+    Account, DeviceCodePrompt, InstalledMod, Instance, LauncherSettings, LoaderType, LogEntry,
+    LogLevel, MinecraftVersionSummary, ModrinthProjectType, ModrinthSearchHit,
+    ModrinthSearchResponse, ModrinthSort, ModrinthVersion, ProgressState,
 };
 use crate::storage::Storage;
 use crate::ui;
@@ -52,20 +52,16 @@ pub enum AppMessage {
         loader: LoaderType,
         result: Result<Vec<LoaderVersionOption>, String>,
     },
-    UnifiedSearchDone {
+    ModrinthSearchDone {
         append: bool,
-        hits: Vec<UnifiedSearchHit>,
-        total_hits: u32,
-        next_modrinth_offset: u32,
-        next_cf_offset: u32,
-        error: Option<String>,
+        result: Result<ModrinthSearchResponse, String>,
     },
-    UnifiedVersionsLoaded {
-        cache_key: String,
-        result: Result<Vec<UnifiedVersion>, String>,
+    ModrinthVersionsLoaded {
+        project_id: String,
+        result: Result<Vec<ModrinthVersion>, String>,
     },
     ModrinthInstallFinished {
-        cache_key: String,
+        project_id: String,
         instance_id: String,
         title: String,
         result: Result<Vec<String>, String>,
@@ -76,10 +72,10 @@ pub enum AppMessage {
         fraction: f32,
     },
     ModpackInstallFinished {
-        cache_key: String,
-        blocked_count: usize,
+        project_id: String,
         result: Result<Instance, String>,
     },
+    CurseForgeZipFinished(Result<CurseForgeImportReport, String>),
     IconLoaded {
         url: String,
         rgba: Vec<u8>,
@@ -109,6 +105,7 @@ pub struct SimpleLauncherApp {
     pub rx: Receiver<AppMessage>,
 
     pub logo_texture: Option<egui::TextureHandle>,
+    pub instance_icon_textures: HashMap<String, egui::TextureHandle>,
 
     pub active_tab: ActiveTab,
     pub instances: Vec<Instance>,
@@ -126,6 +123,10 @@ pub struct SimpleLauncherApp {
     pub create_loader_versions: Vec<LoaderVersionOption>,
     pub create_loader_versions_loading: bool,
     pub create_color_idx: usize,
+    pub create_custom_icon_path: Option<PathBuf>,
+
+    // CurseForge zip import summary modal (shown if external mods need manual download)
+    pub cf_import_modal: Option<CurseForgeImportReport>,
 
     // Mojang manifest cache
     pub mc_versions: Vec<MinecraftVersionSummary>,
@@ -137,28 +138,25 @@ pub struct SimpleLauncherApp {
     pub detail_mod_search: String,
     pub confirm_delete_instance_id: Option<String>,
 
-    // Browse (Modrinth + CurseForge) UI
-    pub search_source: SearchSource,
-    pub cf_key_draft: String,
+    // Modrinth Browse UI
     pub modrinth_type: ModrinthProjectType,
     pub modrinth_query: String,
     pub modrinth_sort: ModrinthSort,
     pub modrinth_loader_filter: Option<LoaderType>,
     pub modrinth_mc_version_filter: String,
     pub modrinth_target_instance_id: Option<String>,
-    pub modrinth_hits: Vec<UnifiedSearchHit>,
+    pub modrinth_hits: Vec<ModrinthSearchHit>,
     pub modrinth_total_hits: u32,
     pub modrinth_offset: u32,
-    pub cf_offset: u32,
     pub modrinth_loading: bool,
     pub modrinth_error: Option<String>,
     pub installing_modrinth_ids: HashSet<String>,
 
-    pub modrinth_inspect_hit: Option<UnifiedSearchHit>,
-    pub modrinth_inspect_versions: Vec<UnifiedVersion>,
+    pub modrinth_inspect_hit: Option<ModrinthSearchHit>,
+    pub modrinth_inspect_versions: Vec<ModrinthVersion>,
     pub modrinth_inspect_loading: bool,
 
-    // Icon texture cache
+    // Remote Modrinth thumbnail cache
     pub icon_textures: HashMap<String, egui::TextureHandle>,
     pub icon_in_flight: HashSet<String>,
 
@@ -250,6 +248,7 @@ impl SimpleLauncherApp {
             tx,
             rx,
             logo_texture,
+            instance_icon_textures: HashMap::new(),
             active_tab: ActiveTab::Home,
             instances,
             accounts,
@@ -264,14 +263,14 @@ impl SimpleLauncherApp {
             create_loader_versions: Vec::new(),
             create_loader_versions_loading: false,
             create_color_idx: 0,
+            create_custom_icon_path: None,
+            cf_import_modal: None,
             mc_versions: Vec::new(),
             mc_versions_loading: false,
             detail_tab: InstanceDetailTab::Mods,
             detail_mods: Vec::new(),
             detail_mod_search: String::new(),
             confirm_delete_instance_id: None,
-            search_source: SearchSource::Modrinth,
-            cf_key_draft: String::new(),
             modrinth_type: ModrinthProjectType::Mod,
             modrinth_query: String::new(),
             modrinth_sort: ModrinthSort::Downloads,
@@ -281,7 +280,6 @@ impl SimpleLauncherApp {
             modrinth_hits: Vec::new(),
             modrinth_total_hits: 0,
             modrinth_offset: 0,
-            cf_offset: 0,
             modrinth_loading: false,
             modrinth_error: None,
             installing_modrinth_ids: HashSet::new(),
@@ -317,6 +315,67 @@ impl SimpleLauncherApp {
             app.check_for_updates(false);
         }
         app
+    }
+
+    /// Loads (and caches) an instance's custom icon texture if `custom_icon` is set.
+    pub fn ensure_instance_icon(
+        &mut self,
+        ctx: &egui::Context,
+        inst: &Instance,
+    ) -> Option<egui::TextureHandle> {
+        let rel = inst.custom_icon.as_deref()?;
+        if let Some(tex) = self.instance_icon_textures.get(&inst.id) {
+            return Some(tex.clone());
+        }
+        let path = self.storage.instance_custom_icon_path(&inst.id, rel);
+        let bytes = std::fs::read(&path).ok()?;
+        let img = image::load_from_memory(&bytes).ok()?;
+        let rgba = img.to_rgba8();
+        let (w, h) = rgba.dimensions();
+        let color_img =
+            egui::ColorImage::from_rgba_unmultiplied([w as usize, h as usize], &rgba.into_raw());
+        let tex = ctx.load_texture(
+            format!("inst_icon_{}", inst.id),
+            color_img,
+            egui::TextureOptions::LINEAR,
+        );
+        self.instance_icon_textures
+            .insert(inst.id.clone(), tex.clone());
+        Some(tex)
+    }
+
+    pub fn pick_custom_icon_for_instance(&mut self, instance_id: &str) {
+        let Some(src) = rfd::FileDialog::new()
+            .add_filter("Image", &["png", "jpg", "jpeg", "webp", "gif"])
+            .pick_file()
+        else {
+            return;
+        };
+
+        match self.storage.set_instance_custom_icon(instance_id, &src) {
+            Ok(rel) => {
+                if let Some(inst) = self.instances.iter_mut().find(|i| i.id == instance_id) {
+                    inst.custom_icon = Some(rel);
+                }
+                self.instance_icon_textures.remove(instance_id);
+                let _ = self.storage.save_instances(&self.instances);
+                self.push_toast("Custom icon updated.", false);
+            }
+            Err(e) => {
+                self.push_toast(format!("Could not load icon: {}", e), true);
+            }
+        }
+    }
+
+    pub fn reset_custom_icon_for_instance(&mut self, instance_id: &str) {
+        if let Some(inst) = self.instances.iter_mut().find(|i| i.id == instance_id) {
+            if let Some(rel) = inst.custom_icon.take() {
+                self.storage.clear_instance_custom_icon(instance_id, &rel);
+            }
+        }
+        self.instance_icon_textures.remove(instance_id);
+        let _ = self.storage.save_instances(&self.instances);
+        self.push_toast("Icon reset to default.", false);
     }
 
     pub fn active_account(&self) -> Option<&Account> {
@@ -360,7 +419,10 @@ impl SimpleLauncherApp {
             let res = updater::check_for_update(&client, &repo)
                 .await
                 .map_err(|e| e.to_string());
-            let _ = tx.send(AppMessage::UpdateCheckFinished { manual, result: res });
+            let _ = tx.send(AppMessage::UpdateCheckFinished {
+                manual,
+                result: res,
+            });
         });
     }
 
@@ -408,6 +470,7 @@ impl SimpleLauncherApp {
     pub fn open_create_modal(&mut self) {
         self.show_create_modal = true;
         self.create_name.clear();
+        self.create_custom_icon_path = None;
         self.create_color_idx = self.instances.len() % Palette::INSTANCE_COLORS.len();
         if self.mc_versions.is_empty() && !self.mc_versions_loading {
             self.fetch_mc_versions();
@@ -465,7 +528,7 @@ impl SimpleLauncherApp {
         } else {
             Some(self.create_loader_version.clone())
         };
-        let inst = Instance::new(
+        let mut inst = Instance::new(
             name.clone(),
             self.create_mc_version.clone(),
             self.create_loader,
@@ -473,12 +536,20 @@ impl SimpleLauncherApp {
             self.create_color_idx,
         );
         let _ = self.storage.ensure_instance_dirs(&inst.id);
+
+        if let Some(ref icon_src) = self.create_custom_icon_path {
+            if let Ok(rel) = self.storage.set_instance_custom_icon(&inst.id, icon_src) {
+                inst.custom_icon = Some(rel);
+            }
+        }
+
         let new_id = inst.id.clone();
         self.instances.insert(0, inst);
         let _ = self.storage.save_instances(&self.instances);
         if self.modrinth_target_instance_id.is_none() {
             self.select_modrinth_target_instance(&new_id);
         }
+        self.create_custom_icon_path = None;
         self.show_create_modal = false;
         self.push_toast(format!("Created '{}'.", name), false);
     }
@@ -493,6 +564,7 @@ impl SimpleLauncherApp {
 
     pub fn delete_instance(&mut self, instance_id: &str) {
         self.instances.retain(|i| i.id != instance_id);
+        self.instance_icon_textures.remove(instance_id);
         let _ = self.storage.save_instances(&self.instances);
         let _ = self.storage.delete_instance_files(instance_id);
         if self.modrinth_target_instance_id.as_deref() == Some(instance_id) {
@@ -507,7 +579,8 @@ impl SimpleLauncherApp {
         self.modrinth_target_instance_id = Some(instance_id.to_string());
         if let Some(inst) = self.instances.iter().find(|i| i.id == instance_id) {
             self.modrinth_mc_version_filter = inst.mc_version.clone();
-            self.modrinth_loader_filter = (inst.loader != LoaderType::Vanilla).then_some(inst.loader);
+            self.modrinth_loader_filter =
+                (inst.loader != LoaderType::Vanilla).then_some(inst.loader);
         }
     }
 
@@ -521,169 +594,38 @@ impl SimpleLauncherApp {
     pub fn trigger_modrinth_search(&mut self, reset: bool) {
         if reset {
             self.modrinth_offset = 0;
-            self.cf_offset = 0;
             self.modrinth_hits.clear();
             self.modrinth_loading = true;
         }
         self.modrinth_error = None;
 
-        let source = self.search_source;
-        let query = self.modrinth_query.clone();
-        let project_type = self.modrinth_type;
-        let loader = self.modrinth_loader_filter;
-        let mc_version = (!self.modrinth_mc_version_filter.trim().is_empty())
-            .then(|| self.modrinth_mc_version_filter.clone());
-        let sort = self.modrinth_sort;
-        let mr_offset = self.modrinth_offset;
-        let cf_offset = self.cf_offset;
-        let cf_key = self.settings.curseforge_api_key.clone();
+        let q = ModrinthSearchQuery {
+            query: self.modrinth_query.clone(),
+            project_type: self.modrinth_type,
+            loader: self.modrinth_loader_filter,
+            mc_version: (!self.modrinth_mc_version_filter.trim().is_empty())
+                .then(|| self.modrinth_mc_version_filter.clone()),
+            sort: self.modrinth_sort,
+            offset: self.modrinth_offset,
+            limit: 20,
+        };
         let client = self.http.clone();
         let tx = self.tx.clone();
         let append = !reset;
 
         self.runtime.spawn(async move {
-            let page_limit = if source == SearchSource::Both { 12 } else { 20 };
-
-            let (mr_res, cf_res) = match source {
-                SearchSource::Modrinth => {
-                    let q = ModrinthSearchQuery {
-                        query,
-                        project_type,
-                        loader,
-                        mc_version,
-                        sort,
-                        offset: mr_offset,
-                        limit: page_limit,
-                    };
-                    (Some(modrinth::search_projects(&client, &q).await), None)
-                }
-                SearchSource::CurseForge => {
-                    let q = CurseForgeSearchQuery {
-                        query,
-                        project_type,
-                        loader,
-                        mc_version,
-                        sort,
-                        offset: cf_offset,
-                        limit: page_limit,
-                    };
-                    (None, Some(curseforge::search_projects(&client, &cf_key, &q).await))
-                }
-                SearchSource::Both => {
-                    let mq = ModrinthSearchQuery {
-                        query: query.clone(),
-                        project_type,
-                        loader,
-                        mc_version: mc_version.clone(),
-                        sort,
-                        offset: mr_offset,
-                        limit: page_limit,
-                    };
-                    let cq = CurseForgeSearchQuery {
-                        query,
-                        project_type,
-                        loader,
-                        mc_version,
-                        sort,
-                        offset: cf_offset,
-                        limit: page_limit,
-                    };
-                    let cf_fut = async {
-                        if cf_key.trim().is_empty() {
-                            Err(anyhow::anyhow!("CurseForge API key not set"))
-                        } else {
-                            curseforge::search_projects(&client, &cf_key, &cq).await
-                        }
-                    };
-                    let (m, c) = tokio::join!(modrinth::search_projects(&client, &mq), cf_fut);
-                    (Some(m), Some(c))
-                }
-            };
-
-            let mut hits: Vec<UnifiedSearchHit> = Vec::new();
-            let mut total_hits: u32 = 0;
-            let mut next_mr = mr_offset;
-            let mut next_cf = cf_offset;
-            let mut errors: Vec<String> = Vec::new();
-            let mut mr_list = Vec::new();
-            let mut cf_list = Vec::new();
-
-            if let Some(res) = mr_res {
-                match res {
-                    Ok(resp) => {
-                        total_hits = total_hits.saturating_add(resp.total_hits);
-                        next_mr = resp.offset + resp.hits.len() as u32;
-                        mr_list = resp
-                            .hits
-                            .into_iter()
-                            .map(UnifiedSearchHit::from_modrinth)
-                            .collect();
-                    }
-                    Err(e) => errors.push(format!("Modrinth: {}", e)),
-                }
-            }
-
-            if let Some(res) = cf_res {
-                match res {
-                    Ok(resp) => {
-                        total_hits = total_hits.saturating_add(resp.total_hits);
-                        next_cf = cf_offset + resp.hits.len() as u32;
-                        cf_list = resp.hits;
-                    }
-                    Err(e) => {
-                        if !(source == SearchSource::Both && cf_key.trim().is_empty()) {
-                            errors.push(format!("CurseForge: {}", e));
-                        }
-                    }
-                }
-            }
-
-            if !mr_list.is_empty() && !cf_list.is_empty() {
-                if sort == ModrinthSort::Downloads {
-                    hits.extend(mr_list);
-                    hits.extend(cf_list);
-                    hits.sort_by(|a, b| b.downloads.cmp(&a.downloads));
-                } else {
-                    let mut m_it = mr_list.into_iter();
-                    let mut c_it = cf_list.into_iter();
-                    loop {
-                        match (m_it.next(), c_it.next()) {
-                            (Some(m), Some(c)) => {
-                                hits.push(m);
-                                hits.push(c);
-                            }
-                            (Some(m), None) => hits.push(m),
-                            (None, Some(c)) => hits.push(c),
-                            (None, None) => break,
-                        }
-                    }
-                }
-            } else {
-                hits.extend(mr_list);
-                hits.extend(cf_list);
-            }
-
-            let error = if errors.is_empty() {
-                None
-            } else {
-                Some(errors.join("  |  "))
-            };
-
-            let _ = tx.send(AppMessage::UnifiedSearchDone {
+            let res = modrinth::search_projects(&client, &q)
+                .await
+                .map_err(|e| e.to_string());
+            let _ = tx.send(AppMessage::ModrinthSearchDone {
                 append,
-                hits,
-                total_hits,
-                next_modrinth_offset: next_mr,
-                next_cf_offset: next_cf,
-                error,
+                result: res,
             });
         });
     }
 
-    pub fn open_versions_modal(&mut self, hit: UnifiedSearchHit) {
-        let cache_key = hit.cache_key();
+    pub fn open_versions_modal(&mut self, hit: ModrinthSearchHit) {
         let project_id = hit.project_id.clone();
-        let provider = hit.provider;
         let loader = match self.modrinth_type {
             ModrinthProjectType::Mod | ModrinthProjectType::Modpack => self.modrinth_loader_filter,
             _ => None,
@@ -696,38 +638,20 @@ impl SimpleLauncherApp {
         self.modrinth_inspect_loading = true;
 
         let client = self.http.clone();
-        let cf_key = self.settings.curseforge_api_key.clone();
         let tx = self.tx.clone();
         self.runtime.spawn(async move {
-            let res: Result<Vec<UnifiedVersion>, String> = match provider {
-                ContentProvider::Modrinth => {
-                    modrinth::get_project_versions(&client, &project_id, loader, mc_ver.as_deref())
-                        .await
-                        .map(|v| v.into_iter().map(UnifiedVersion::from_modrinth).collect())
-                        .map_err(|e| e.to_string())
-                }
-                ContentProvider::CurseForge => match project_id.parse::<u64>() {
-                    Ok(mod_id) => curseforge::get_mod_files(
-                        &client,
-                        &cf_key,
-                        mod_id,
-                        loader,
-                        mc_ver.as_deref(),
-                    )
+            let res =
+                modrinth::get_project_versions(&client, &project_id, loader, mc_ver.as_deref())
                     .await
-                    .map(|v| v.into_iter().map(|f| f.into_unified()).collect())
-                    .map_err(|e| e.to_string()),
-                    Err(_) => Err("Invalid CurseForge mod ID".to_string()),
-                },
-            };
-            let _ = tx.send(AppMessage::UnifiedVersionsLoaded {
-                cache_key,
+                    .map_err(|e| e.to_string());
+            let _ = tx.send(AppMessage::ModrinthVersionsLoaded {
+                project_id,
                 result: res,
             });
         });
     }
 
-    pub fn quick_install_hit(&mut self, hit: UnifiedSearchHit) {
+    pub fn quick_install_hit(&mut self, hit: ModrinthSearchHit) {
         if self.modrinth_type == ModrinthProjectType::Modpack {
             self.start_modpack_install(hit, None);
         } else {
@@ -735,7 +659,7 @@ impl SimpleLauncherApp {
         }
     }
 
-    pub fn install_specific_version(&mut self, hit: UnifiedSearchHit, ver: UnifiedVersion) {
+    pub fn install_specific_version(&mut self, hit: ModrinthSearchHit, ver: ModrinthVersion) {
         if self.modrinth_type == ModrinthProjectType::Modpack {
             self.start_modpack_install(hit, Some(ver));
         } else {
@@ -745,8 +669,8 @@ impl SimpleLauncherApp {
 
     fn start_project_install(
         &mut self,
-        hit: UnifiedSearchHit,
-        explicit_ver: Option<UnifiedVersion>,
+        hit: ModrinthSearchHit,
+        explicit_ver: Option<ModrinthVersion>,
     ) {
         let Some(inst) = self
             .modrinth_target_instance_id
@@ -758,58 +682,33 @@ impl SimpleLauncherApp {
             return;
         };
 
-        let cache_key = hit.cache_key();
         let pid = hit.project_id.clone();
-        let provider = hit.provider;
         let title = hit.title.clone();
         let ptype = self.modrinth_type;
-        self.installing_modrinth_ids.insert(cache_key.clone());
+        self.installing_modrinth_ids.insert(pid.clone());
         self.push_log(
             LogLevel::System,
-            format!("Installing '{}' ({}) into '{}'...", title, provider.display_name(), inst.name),
+            format!("Installing '{}' into '{}'...", title, inst.name),
         );
 
         let client = self.http.clone();
-        let cf_key = self.settings.curseforge_api_key.clone();
         let storage = self.storage.clone();
         let tx = self.tx.clone();
         let inst_id = inst.id.clone();
 
         self.runtime.spawn(async move {
-            let res = match provider {
-                ContentProvider::Modrinth => {
-                    let raw_mr = explicit_ver.and_then(|v| v.raw_modrinth);
-                    modrinth::install_project_to_instance(
-                        &client,
-                        &storage,
-                        &inst,
-                        &pid,
-                        ptype,
-                        raw_mr,
-                    )
-                    .await
-                    .map_err(|e| e.to_string())
-                }
-                ContentProvider::CurseForge => match pid.parse::<u64>() {
-                    Ok(mod_id) => {
-                        let raw_cf = explicit_ver.and_then(|v| v.raw_curseforge);
-                        curseforge::install_project_to_instance(
-                            &client,
-                            &cf_key,
-                            &storage,
-                            &inst,
-                            mod_id,
-                            ptype,
-                            raw_cf,
-                        )
-                        .await
-                        .map_err(|e| e.to_string())
-                    }
-                    Err(_) => Err("Invalid CurseForge project ID".to_string()),
-                },
-            };
+            let res = modrinth::install_project_to_instance(
+                &client,
+                &storage,
+                &inst,
+                &pid,
+                ptype,
+                explicit_ver,
+            )
+            .await
+            .map_err(|e| e.to_string());
             let _ = tx.send(AppMessage::ModrinthInstallFinished {
-                cache_key,
+                project_id: pid,
                 instance_id: inst_id,
                 title,
                 result: res,
@@ -819,14 +718,13 @@ impl SimpleLauncherApp {
 
     fn start_modpack_install(
         &mut self,
-        hit: UnifiedSearchHit,
-        explicit_ver: Option<UnifiedVersion>,
+        hit: ModrinthSearchHit,
+        explicit_ver: Option<ModrinthVersion>,
     ) {
-        let cache_key = hit.cache_key();
         let pid = hit.project_id.clone();
-        let provider = hit.provider;
         let title = hit.title.clone();
-        self.installing_modrinth_ids.insert(cache_key.clone());
+        let icon_url = hit.icon_url.clone();
+        self.installing_modrinth_ids.insert(pid.clone());
         self.progress = ProgressState {
             active: true,
             title: format!("Installing {}", title),
@@ -835,11 +733,10 @@ impl SimpleLauncherApp {
         };
         self.push_log(
             LogLevel::System,
-            format!("Downloading {} modpack '{}'...", provider.display_name(), title),
+            format!("Downloading Modrinth modpack '{}'...", title),
         );
 
         let client = self.http.clone();
-        let cf_key = self.settings.curseforge_api_key.clone();
         let storage = self.storage.clone();
         let concurrency = self.settings.concurrent_downloads;
         let tx = self.tx.clone();
@@ -847,100 +744,64 @@ impl SimpleLauncherApp {
         self.runtime.spawn(async move {
             let tx_prog = tx.clone();
             let title_prog = format!("Installing {}", title);
-            let prog_fn = move |detail: &str, frac: f32| {
-                let _ = tx_prog.send(AppMessage::ModpackInstallProgress {
-                    title: title_prog.clone(),
-                    detail: detail.to_string(),
-                    fraction: frac,
-                });
-            };
-
-            match provider {
-                ContentProvider::Modrinth => {
-                    let raw_mr = explicit_ver.and_then(|v| v.raw_modrinth);
-                    let res = modrinth::install_modpack_from_modrinth(
-                        &client,
-                        &storage,
-                        &pid,
-                        &title,
-                        raw_mr,
-                        concurrency,
-                        prog_fn,
-                    )
-                    .await
-                    .map_err(|e| e.to_string());
-                    let _ = tx.send(AppMessage::ModpackInstallFinished {
-                        cache_key,
-                        blocked_count: 0,
-                        result: res,
+            let res = modrinth::install_modpack_from_modrinth(
+                &client,
+                &storage,
+                &pid,
+                &title,
+                icon_url.as_deref(),
+                explicit_ver,
+                concurrency,
+                move |detail, frac| {
+                    let _ = tx_prog.send(AppMessage::ModpackInstallProgress {
+                        title: title_prog.clone(),
+                        detail: detail.to_string(),
+                        fraction: frac,
                     });
-                }
-                ContentProvider::CurseForge => match pid.parse::<u64>() {
-                    Ok(mod_id) => {
-                        let raw_cf = explicit_ver.and_then(|v| v.raw_curseforge);
-                        match curseforge::install_modpack_from_curseforge(
-                            &client,
-                            &cf_key,
-                            &storage,
-                            mod_id,
-                            &title,
-                            raw_cf,
-                            concurrency,
-                            prog_fn,
-                        )
-                        .await
-                        {
-                            Ok((inst, blocked)) => {
-                                let _ = tx.send(AppMessage::ModpackInstallFinished {
-                                    cache_key,
-                                    blocked_count: blocked,
-                                    result: Ok(inst),
-                                });
-                            }
-                            Err(e) => {
-                                let _ = tx.send(AppMessage::ModpackInstallFinished {
-                                    cache_key,
-                                    blocked_count: 0,
-                                    result: Err(e.to_string()),
-                                });
-                            }
-                        }
-                    }
-                    Err(_) => {
-                        let _ = tx.send(AppMessage::ModpackInstallFinished {
-                            cache_key,
-                            blocked_count: 0,
-                            result: Err("Invalid CurseForge modpack ID".to_string()),
-                        });
-                    }
                 },
-            }
+            )
+            .await
+            .map_err(|e| e.to_string());
+            let _ = tx.send(AppMessage::ModpackInstallFinished {
+                project_id: pid,
+                result: res,
+            });
         });
     }
 
-    pub fn import_local_mrpack_dialog(&mut self) {
+    /// Imports either a Modrinth `.mrpack` or a CurseForge `.zip` modpack archive.
+    pub fn import_local_pack_dialog(&mut self) {
         let Some(path) = rfd::FileDialog::new()
-            .add_filter("Modrinth Modpack", &["mrpack"])
+            .add_filter("Modpacks (.mrpack, CurseForge .zip)", &["mrpack", "zip"])
             .pick_file()
         else {
             return;
         };
 
+        let kind = match cf_import::detect_local_pack_kind(&path) {
+            Ok(k) => k,
+            Err(e) => {
+                self.push_toast(format!("{}", e), true);
+                return;
+            }
+        };
+
         let file_label = path
             .file_name()
             .map(|s| s.to_string_lossy().to_string())
-            .unwrap_or_else(|| "modpack.mrpack".to_string());
+            .unwrap_or_else(|| "modpack".to_string());
 
         self.progress = ProgressState {
             active: true,
             title: format!("Importing {}", file_label),
-            detail: "Reading modpack...".to_string(),
+            detail: "Reading archive...".to_string(),
             fraction: 0.05,
         };
 
         let client = self.http.clone();
         let storage = self.storage.clone();
         let concurrency = self.settings.concurrent_downloads;
+        let cf_key = self.settings.curseforge_api_key.clone();
         let tx = self.tx.clone();
 
         self.runtime.spawn(async move {
@@ -953,21 +814,38 @@ impl SimpleLauncherApp {
                     fraction: frac,
                 });
             });
-            let res = modrinth::install_local_mrpack(
-                &client,
-                &storage,
-                &path,
-                None,
-                concurrency,
-                prog_cb,
-            )
-            .await
-            .map_err(|e| e.to_string());
-            let _ = tx.send(AppMessage::ModpackInstallFinished {
-                cache_key: "local-mrpack".to_string(),
-                blocked_count: 0,
-                result: res,
-            });
+
+            match kind {
+                LocalPackKind::ModrinthMrpack => {
+                    let res = modrinth::install_local_mrpack(
+                        &client,
+                        &storage,
+                        &path,
+                        None,
+                        concurrency,
+                        prog_cb,
+                    )
+                    .await
+                    .map_err(|e| e.to_string());
+                    let _ = tx.send(AppMessage::ModpackInstallFinished {
+                        project_id: "local-mrpack".to_string(),
+                        result: res,
+                    });
+                }
+                LocalPackKind::CurseForgeZip => {
+                    let res = cf_import::import_curseforge_zip(
+                        &client,
+                        &storage,
+                        &path,
+                        &cf_key,
+                        concurrency,
+                        prog_cb,
+                    )
+                    .await
+                    .map_err(|e| e.to_string());
+                    let _ = tx.send(AppMessage::CurseForgeZipFinished(res));
+                }
+            }
         });
     }
 
@@ -1216,37 +1094,39 @@ impl SimpleLauncherApp {
                             }
                             Err(e) => {
                                 self.push_toast(
-                                    format!("Could not load {} versions: {}", loader.display_name(), e),
+                                    format!(
+                                        "Could not load {} versions: {}",
+                                        loader.display_name(),
+                                        e
+                                    ),
                                     true,
                                 );
                             }
                         }
                     }
                 }
-                AppMessage::UnifiedSearchDone {
-                    append,
-                    hits,
-                    total_hits,
-                    next_modrinth_offset,
-                    next_cf_offset,
-                    error,
-                } => {
+                AppMessage::ModrinthSearchDone { append, result } => {
                     self.modrinth_loading = false;
-                    self.modrinth_total_hits = total_hits;
-                    self.modrinth_offset = next_modrinth_offset;
-                    self.cf_offset = next_cf_offset;
-                    self.modrinth_error = error;
-                    if append {
-                        self.modrinth_hits.extend(hits);
-                    } else {
-                        self.modrinth_hits = hits;
+                    match result {
+                        Ok(resp) => {
+                            self.modrinth_total_hits = resp.total_hits;
+                            self.modrinth_offset = resp.offset + resp.hits.len() as u32;
+                            if append {
+                                self.modrinth_hits.extend(resp.hits);
+                            } else {
+                                self.modrinth_hits = resp.hits;
+                            }
+                        }
+                        Err(e) => {
+                            self.modrinth_error = Some(e);
+                        }
                     }
                 }
-                AppMessage::UnifiedVersionsLoaded { cache_key, result } => {
+                AppMessage::ModrinthVersionsLoaded { project_id, result } => {
                     if self
                         .modrinth_inspect_hit
                         .as_ref()
-                        .map(|h| h.cache_key() == cache_key)
+                        .map(|h| h.project_id == project_id)
                         .unwrap_or(false)
                     {
                         self.modrinth_inspect_loading = false;
@@ -1259,12 +1139,12 @@ impl SimpleLauncherApp {
                     }
                 }
                 AppMessage::ModrinthInstallFinished {
-                    cache_key,
+                    project_id,
                     instance_id,
                     title,
                     result,
                 } => {
-                    self.installing_modrinth_ids.remove(&cache_key);
+                    self.installing_modrinth_ids.remove(&project_id);
                     match result {
                         Ok(files) => {
                             let extra = files.len().saturating_sub(1);
@@ -1302,34 +1182,50 @@ impl SimpleLauncherApp {
                         fraction,
                     };
                 }
-                AppMessage::ModpackInstallFinished {
-                    cache_key,
-                    blocked_count,
-                    result,
-                } => {
-                    self.installing_modrinth_ids.remove(&cache_key);
+                AppMessage::ModpackInstallFinished { project_id, result } => {
+                    self.installing_modrinth_ids.remove(&project_id);
                     self.progress.active = false;
                     match result {
                         Ok(inst) => {
                             let name = inst.name.clone();
                             self.instances.insert(0, inst);
                             let _ = self.storage.save_instances(&self.instances);
-                            if blocked_count > 0 {
-                                self.push_toast(
-                                    format!(
-                                        "Installed '{}' ({} mod(s) skipped — third-party downloads disabled).",
-                                        name, blocked_count
-                                    ),
-                                    false,
-                                );
-                            } else {
-                                self.push_toast(format!("Installed '{}'.", name), false);
-                            }
+                            self.push_toast(format!("Installed '{}'.", name), false);
                             self.active_tab = ActiveTab::Home;
                         }
                         Err(e) => {
                             self.push_toast(format!("Modpack failed: {}", e), true);
                             self.push_log(LogLevel::Error, format!("Modpack error: {}", e));
+                        }
+                    }
+                }
+                AppMessage::CurseForgeZipFinished(res) => {
+                    self.progress.active = false;
+                    match res {
+                        Ok(report) => {
+                            let name = report.instance.name.clone();
+                            self.instances.insert(0, report.instance.clone());
+                            let _ = self.storage.save_instances(&self.instances);
+                            self.push_log(
+                                LogLevel::System,
+                                format!(
+                                    "Imported CurseForge zip '{}': {} override file(s), {} mod(s) downloaded, {} remaining.",
+                                    name,
+                                    report.extracted_overrides,
+                                    report.downloaded_mods,
+                                    report.missing_mods.len()
+                                ),
+                            );
+                            if !report.missing_mods.is_empty() {
+                                self.cf_import_modal = Some(report);
+                            } else {
+                                self.push_toast(format!("Imported '{}'.", name), false);
+                            }
+                            self.active_tab = ActiveTab::Home;
+                        }
+                        Err(e) => {
+                            self.push_toast(format!("CurseForge import failed: {}", e), true);
+                            self.push_log(LogLevel::Error, format!("CF zip import failed: {}", e));
                         }
                     }
                 }
@@ -1471,7 +1367,8 @@ impl SimpleLauncherApp {
                         }
                         Ok(None) => {
                             if manual {
-                                self.update_status_text = Some("You are on the latest version.".to_string());
+                                self.update_status_text =
+                                    Some("You are on the latest version.".to_string());
                                 self.push_toast("Simple Launcher is up to date.", false);
                             }
                         }
@@ -1491,7 +1388,6 @@ impl SimpleLauncherApp {
                     self.progress.active = false;
                     match res {
                         Ok(()) => {
-                            // Updater helper spawned — exit cleanly so exe can swap & relaunch
                             std::process::exit(0);
                         }
                         Err(e) => {
@@ -1633,6 +1529,77 @@ impl eframe::App for SimpleLauncherApp {
                 ActiveTab::Accounts => ui::accounts::render_accounts(self, ui),
                 ActiveTab::Settings => ui::settings::render_settings(self, ui),
             });
+
+        // CurseForge zip import summary modal (when external mods need manual download)
+        if let Some(report) = self.cf_import_modal.clone() {
+            let mut open = true;
+            egui::Window::new(format!("Imported '{}'", report.instance.name))
+                .open(&mut open)
+                .collapsible(false)
+                .resizable(true)
+                .default_size(egui::vec2(540.0, 420.0))
+                .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+                .show(ctx, |ui| {
+                    ui.label(
+                        egui::RichText::new(format!(
+                            "Instance created ({} {}) with {} override file(s) extracted.",
+                            report.instance.loader.display_name(),
+                            report.instance.mc_version,
+                            report.extracted_overrides
+                        ))
+                        .strong(),
+                    );
+                    ui.add_space(6.0);
+                    ui.label(
+                        egui::RichText::new(format!(
+                            "{} external CurseForge mod(s) were referenced in manifest.json and require either a CurseForge API key in Settings or manual download into this instance's mods folder:",
+                            report.missing_mods.len()
+                        ))
+                        .size(12.5)
+                        .color(Palette::TEXT_SECONDARY),
+                    );
+                    ui.add_space(8.0);
+                    ui.horizontal(|ui| {
+                        if green_button(ui, "Open Mods Folder").clicked() {
+                            let _ = open::that(self.storage.instance_mods_dir(&report.instance.id));
+                        }
+                        if let Some(ref html_p) = report.modlist_html_path {
+                            if ui.button("Open Modlist HTML").clicked() {
+                                let _ = open::that(html_p);
+                            }
+                        }
+                        if ui.button("Open Instance").clicked() {
+                            self.open_instance_detail(&report.instance.id);
+                            self.cf_import_modal = None;
+                        }
+                    });
+                    ui.add_space(8.0);
+                    ui.separator();
+                    egui::ScrollArea::vertical()
+                        .max_height(220.0)
+                        .show(ui, |ui| {
+                            for m in &report.missing_mods {
+                                ui.horizontal(|ui| {
+                                    let label = m.display_name.clone().unwrap_or_else(|| {
+                                        format!("Project {} (File {})", m.project_id, m.file_id)
+                                    });
+                                    ui.label(label);
+                                    ui.with_layout(
+                                        egui::Layout::right_to_left(egui::Align::Center),
+                                        |ui| {
+                                            if ui.small_button("Open Link").clicked() {
+                                                let _ = open::that(&m.url);
+                                            }
+                                        },
+                                    );
+                                });
+                            }
+                        });
+                });
+            if !open {
+                self.cf_import_modal = None;
+            }
+        }
 
         // Release notes modal
         if self.show_update_notes_modal {

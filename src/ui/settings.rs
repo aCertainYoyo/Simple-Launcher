@@ -244,29 +244,11 @@ pub fn render_settings(app: &mut SimpleLauncherApp, ui: &mut egui::Ui) {
 
         ui.add_space(10.0);
 
-        // API Keys (CurseForge & Microsoft)
+        // Integrations (CurseForge zip auto-download key & Microsoft)
         panel_card().show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.label(egui::RichText::new("Integrations").size(15.0).strong());
             ui.add_space(6.0);
-
-            ui.horizontal(|ui| {
-                ui.label("CurseForge API Key:");
-                if ui
-                    .add_sized(
-                        [320.0, 26.0],
-                        egui::TextEdit::singleline(&mut app.settings.curseforge_api_key)
-                            .password(true)
-                            .hint_text("Optional — from console.curseforge.com"),
-                    )
-                    .changed()
-                {
-                    dirty = true;
-                }
-                if ui.button("Get Key").clicked() {
-                    let _ = open::that("https://console.curseforge.com/");
-                }
-            });
 
             ui.horizontal(|ui| {
                 ui.label("Microsoft Azure Client ID:");
@@ -275,6 +257,21 @@ pub fn render_settings(app: &mut SimpleLauncherApp, ui: &mut egui::Ui) {
                         [320.0, 26.0],
                         egui::TextEdit::singleline(&mut app.settings.azure_client_id)
                             .hint_text("Optional — for Microsoft Account sign-in"),
+                    )
+                    .changed()
+                {
+                    dirty = true;
+                }
+            });
+
+            ui.horizontal(|ui| {
+                ui.label("CurseForge API Key (for .zip import):");
+                if ui
+                    .add_sized(
+                        [270.0, 26.0],
+                        egui::TextEdit::singleline(&mut app.settings.curseforge_api_key)
+                            .password(true)
+                            .hint_text("Optional — auto-downloads mods in imported CF zips"),
                     )
                     .changed()
                 {

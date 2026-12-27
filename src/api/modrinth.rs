@@ -299,6 +299,7 @@ pub async fn install_modpack_from_modrinth<F>(
     storage: &Storage,
     project_id: &str,
     project_title: &str,
+    icon_url: Option<&str>,
     explicit_version: Option<ModrinthVersion>,
     concurrency: usize,
     on_progress: F,
@@ -336,7 +337,7 @@ where
         .unwrap_or(HashCheck::None);
     download_file(client, &file.url, &mrpack_path, check).await?;
 
-    install_local_mrpack(
+    let mut instance = install_local_mrpack(
         client,
         storage,
         &mrpack_path,
@@ -344,7 +345,24 @@ where
         concurrency,
         on_progress,
     )
-    .await
+    .await?;
+
+    // Save the Modrinth modpack icon automatically as the instance's custom icon
+    if let Some(url) = icon_url {
+        if !url.is_empty() {
+            if let Ok(resp) = client.get(url).send().await {
+                if resp.status().is_success() {
+                    if let Ok(bytes) = resp.bytes().await {
+                        if let Ok(rel) = storage.save_instance_icon_bytes(&instance.id, &bytes) {
+                            instance.custom_icon = Some(rel);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    Ok(instance)
 }
 
 /// Installs any local `.mrpack` archive into a new Instance.

@@ -1,53 +1,16 @@
 use crate::app::SimpleLauncherApp;
 use crate::models::{
-    format_downloads, ContentProvider, LoaderType, ModrinthProjectType, ModrinthSort,
-    SearchSource, UnifiedSearchHit,
+    format_downloads, LoaderType, ModrinthProjectType, ModrinthSearchHit, ModrinthSort,
 };
 use crate::ui::theme::{
-    green_button, loader_color, page_title, panel_card, provider_color, row_card, tag_badge,
-    Palette,
+    green_button, loader_color, page_title, panel_card, row_card, tag_badge, Palette,
 };
-use eframe::egui::{self, Color32, Margin, Rounding, Stroke, Vec2};
+use eframe::egui::{self, Color32, Rounding, Stroke, Vec2};
 
 pub fn render_browse(app: &mut SimpleLauncherApp, ui: &mut egui::Ui) {
-    // Top row: title + source selector + target instance selector
+    // Top row: title + target instance selector
     ui.horizontal_wrapped(|ui| {
-        page_title(ui, "Browse");
-        ui.add_space(8.0);
-
-        // Source segmented bar
-        egui::Frame::none()
-            .fill(Palette::BG_SURFACE)
-            .stroke(Stroke::new(1.0_f32, Palette::BORDER))
-            .rounding(Rounding::same(6.0))
-            .inner_margin(Margin::symmetric(3.0, 2.0))
-            .show(ui, |ui| {
-                ui.spacing_mut().item_spacing.x = 3.0;
-                for src in SearchSource::all() {
-                    let active = app.search_source == src;
-                    let accent = match src {
-                        SearchSource::Modrinth => Palette::PROVIDER_MODRINTH,
-                        SearchSource::CurseForge => Palette::PROVIDER_CURSEFORGE,
-                        SearchSource::Both => Palette::TEXT_PRIMARY,
-                    };
-                    let btn = egui::Button::new(
-                        egui::RichText::new(src.display_name())
-                            .size(12.0)
-                            .color(if active { accent } else { Palette::TEXT_SECONDARY }),
-                    )
-                    .fill(if active {
-                        Palette::BG_ELEVATED
-                    } else {
-                        Color32::TRANSPARENT
-                    })
-                    .stroke(Stroke::NONE)
-                    .rounding(Rounding::same(4.0));
-                    if ui.add(btn).clicked() && !active {
-                        app.search_source = src;
-                        app.trigger_modrinth_search(true);
-                    }
-                }
-            });
+        page_title(ui, "Modrinth");
 
         if app.modrinth_type != ModrinthProjectType::Modpack {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -129,68 +92,14 @@ pub fn render_browse(app: &mut SimpleLauncherApp, ui: &mut egui::Ui) {
 
     ui.add_space(8.0);
 
-    // Inline CurseForge API key prompt when CurseForge or Both is chosen without a key
-    let needs_cf_key = matches!(
-        app.search_source,
-        SearchSource::CurseForge | SearchSource::Both
-    ) && app.settings.curseforge_api_key.trim().is_empty();
-
-    if needs_cf_key {
-        egui::Frame::none()
-            .fill(Palette::BG_SURFACE)
-            .stroke(Stroke::new(1.0_f32, Palette::PROVIDER_CURSEFORGE))
-            .rounding(Rounding::same(7.0))
-            .inner_margin(Margin::same(10.0))
-            .show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                ui.horizontal_wrapped(|ui| {
-                    tag_badge(ui, "CurseForge", Palette::PROVIDER_CURSEFORGE);
-                    ui.label(
-                        egui::RichText::new(
-                            "CurseForge requires an API key from console.curseforge.com:",
-                        )
-                        .size(12.5)
-                        .color(Palette::TEXT_SECONDARY),
-                    );
-                });
-                ui.add_space(6.0);
-                ui.horizontal_wrapped(|ui| {
-                    ui.add_sized(
-                        [300.0, 26.0],
-                        egui::TextEdit::singleline(&mut app.cf_key_draft)
-                            .password(true)
-                            .hint_text("Paste CurseForge API key..."),
-                    );
-                    if green_button(ui, "Save & Search").clicked() {
-                        let key = app.cf_key_draft.trim().to_string();
-                        if !key.is_empty() {
-                            app.settings.curseforge_api_key = key;
-                            let _ = app.storage.save_settings(&app.settings);
-                            app.cf_key_draft.clear();
-                            app.push_toast("CurseForge API key saved.", false);
-                            app.trigger_modrinth_search(true);
-                        }
-                    }
-                    if ui.button("Get Key").clicked() {
-                        let _ = open::that("https://console.curseforge.com/");
-                    }
-                });
-            });
-        ui.add_space(8.0);
-    }
-
     // Search + filter bar
     panel_card().show(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.horizontal_wrapped(|ui| {
-            let hint = match app.search_source {
-                SearchSource::Modrinth => "Search Modrinth...",
-                SearchSource::CurseForge => "Search CurseForge...",
-                SearchSource::Both => "Search Modrinth & CurseForge...",
-            };
             let resp = ui.add_sized(
-                [260.0, 28.0],
-                egui::TextEdit::singleline(&mut app.modrinth_query).hint_text(hint),
+                [270.0, 28.0],
+                egui::TextEdit::singleline(&mut app.modrinth_query)
+                    .hint_text("Search Modrinth (e.g. Sodium, Iris, Create)..."),
             );
             let enter_pressed = resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
 
@@ -303,7 +212,7 @@ pub fn render_browse(app: &mut SimpleLauncherApp, ui: &mut egui::Ui) {
     if app.modrinth_loading {
         ui.horizontal(|ui| {
             ui.spinner();
-            ui.label(egui::RichText::new("Searching...").color(Palette::TEXT_SECONDARY));
+            ui.label(egui::RichText::new("Searching Modrinth...").color(Palette::TEXT_SECONDARY));
         });
         return;
     }
@@ -336,8 +245,8 @@ pub fn render_browse(app: &mut SimpleLauncherApp, ui: &mut egui::Ui) {
     ui.add_space(4.0);
 
     let hits = app.modrinth_hits.clone();
-    let mut install_hit: Option<UnifiedSearchHit> = None;
-    let mut inspect_hit: Option<UnifiedSearchHit> = None;
+    let mut install_hit: Option<ModrinthSearchHit> = None;
+    let mut inspect_hit: Option<ModrinthSearchHit> = None;
     let mut load_more = false;
 
     egui::ScrollArea::vertical().show(ui, |ui| {
@@ -347,8 +256,6 @@ pub fn render_browse(app: &mut SimpleLauncherApp, ui: &mut egui::Ui) {
                     app.ensure_icon_requested(icon_url);
                 }
             }
-
-            let prov_col = provider_color(hit.provider);
 
             row_card().show(ui, |ui| {
                 ui.set_width(ui.available_width());
@@ -380,7 +287,7 @@ pub fn render_browse(app: &mut SimpleLauncherApp, ui: &mut egui::Ui) {
                             egui::Align2::CENTER_CENTER,
                             ch,
                             egui::FontId::proportional(19.0),
-                            prov_col,
+                            Palette::GREEN_BRIGHT,
                         );
                     }
 
@@ -399,7 +306,6 @@ pub fn render_browse(app: &mut SimpleLauncherApp, ui: &mut egui::Ui) {
                                         .strong()
                                         .color(Palette::TEXT_PRIMARY),
                                 );
-                                tag_badge(ui, hit.provider.display_name(), prov_col);
                                 if !hit.author.is_empty() {
                                     ui.label(
                                         egui::RichText::new(format!("by {}", hit.author))
@@ -438,8 +344,8 @@ pub fn render_browse(app: &mut SimpleLauncherApp, ui: &mut egui::Ui) {
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         ui.vertical(|ui| {
                             ui.spacing_mut().item_spacing.y = 4.0;
-                            let cache_key = hit.cache_key();
-                            let installing_this = app.installing_modrinth_ids.contains(&cache_key);
+                            let installing_this =
+                                app.installing_modrinth_ids.contains(&hit.project_id);
                             let install_label = if installing_this {
                                 "Installing..."
                             } else if app.modrinth_type == ModrinthProjectType::Modpack {
@@ -519,13 +425,9 @@ fn render_versions_modal(app: &mut SimpleLauncherApp, ctx: &egui::Context) {
             );
             ui.add_space(4.0);
             ui.horizontal(|ui| {
-                tag_badge(ui, hit.provider.display_name(), provider_color(hit.provider));
-                let site_btn = match hit.provider {
-                    ContentProvider::Modrinth => "Open on Modrinth",
-                    ContentProvider::CurseForge => "Open on CurseForge",
-                };
-                if ui.button(site_btn).clicked() {
-                    let _ = open::that(&hit.website_url);
+                let url = format!("https://modrinth.com/{}/{}", hit.project_type, hit.slug);
+                if ui.button("Open on Modrinth").clicked() {
+                    let _ = open::that(url);
                 }
             });
             ui.separator();
@@ -580,22 +482,7 @@ fn render_versions_modal(app: &mut SimpleLauncherApp, ctx: &egui::Context) {
                                 ui.with_layout(
                                     egui::Layout::right_to_left(egui::Align::Center),
                                     |ui| {
-                                        if ver.download_blocked {
-                                            if ui
-                                                .button("Download on CF")
-                                                .on_hover_text(
-                                                    "Author disabled third-party downloads",
-                                                )
-                                                .clicked()
-                                            {
-                                                let url = format!(
-                                                    "{}/files/{}",
-                                                    hit.website_url.trim_end_matches('/'),
-                                                    ver.id
-                                                );
-                                                let _ = open::that(url);
-                                            }
-                                        } else if green_button(ui, "Install").clicked() {
+                                        if green_button(ui, "Install").clicked() {
                                             picked_version = Some(ver.clone());
                                         }
                                     },

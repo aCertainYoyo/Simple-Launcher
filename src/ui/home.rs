@@ -15,11 +15,11 @@ pub fn render_home(app: &mut SimpleLauncherApp, ui: &mut egui::Ui) {
                 app.open_create_modal();
             }
             if ui
-                .button("Import .mrpack")
-                .on_hover_text("Import a local Modrinth .mrpack modpack")
+                .button("Import Pack")
+                .on_hover_text("Import a Modrinth (.mrpack) or CurseForge (.zip) modpack")
                 .clicked()
             {
-                app.import_local_mrpack_dialog();
+                app.import_local_pack_dialog();
             }
             ui.add_sized(
                 [210.0, 28.0],
@@ -178,41 +178,50 @@ pub fn render_home(app: &mut SimpleLauncherApp, ui: &mut egui::Ui) {
                                 ui.set_width(card_w - 24.0);
 
                                 ui.horizontal(|ui| {
-                                    // Simple block-style square icon
-                                    let (icon_rect, _) = ui.allocate_exact_size(
-                                        Vec2::splat(38.0),
-                                        egui::Sense::hover(),
-                                    );
-                                    let bg = Color32::from_rgba_unmultiplied(
-                                        accent.r(),
-                                        accent.g(),
-                                        accent.b(),
-                                        32,
-                                    );
-                                    ui.painter().rect_filled(
-                                        icon_rect,
-                                        Rounding::same(7.0),
-                                        bg,
-                                    );
-                                    ui.painter().rect_stroke(
-                                        icon_rect,
-                                        Rounding::same(7.0),
-                                        Stroke::new(1.0_f32, accent),
-                                    );
-                                    let letter = inst
-                                        .name
-                                        .chars()
-                                        .next()
-                                        .unwrap_or('M')
-                                        .to_uppercase()
-                                        .to_string();
-                                    ui.painter().text(
-                                        icon_rect.center(),
-                                        egui::Align2::CENTER_CENTER,
-                                        letter,
-                                        egui::FontId::proportional(17.0),
-                                        accent,
-                                    );
+                                    // Custom uploaded icon or block-style initial square
+                                    let icon_size = Vec2::splat(38.0);
+                                    if let Some(tex) = app.ensure_instance_icon(ui.ctx(), inst) {
+                                        ui.add(
+                                            egui::Image::new(&tex)
+                                                .fit_to_exact_size(icon_size)
+                                                .rounding(Rounding::same(7.0)),
+                                        );
+                                    } else {
+                                        let (icon_rect, _) = ui.allocate_exact_size(
+                                            icon_size,
+                                            egui::Sense::hover(),
+                                        );
+                                        let bg = Color32::from_rgba_unmultiplied(
+                                            accent.r(),
+                                            accent.g(),
+                                            accent.b(),
+                                            32,
+                                        );
+                                        ui.painter().rect_filled(
+                                            icon_rect,
+                                            Rounding::same(7.0),
+                                            bg,
+                                        );
+                                        ui.painter().rect_stroke(
+                                            icon_rect,
+                                            Rounding::same(7.0),
+                                            Stroke::new(1.0_f32, accent),
+                                        );
+                                        let letter = inst
+                                            .name
+                                            .chars()
+                                            .next()
+                                            .unwrap_or('M')
+                                            .to_uppercase()
+                                            .to_string();
+                                        ui.painter().text(
+                                            icon_rect.center(),
+                                            egui::Align2::CENTER_CENTER,
+                                            letter,
+                                            egui::FontId::proportional(17.0),
+                                            accent,
+                                        );
+                                    }
 
                                     ui.vertical(|ui| {
                                         ui.spacing_mut().item_spacing.y = 2.0;
@@ -342,7 +351,7 @@ fn render_create_instance_modal(app: &mut SimpleLauncherApp, ctx: &egui::Context
         .collapsible(false)
         .resizable(false)
         .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
-        .fixed_size(Vec2::new(450.0, 385.0))
+        .fixed_size(Vec2::new(450.0, 425.0))
         .show(ctx, |ui| {
             ui.label(egui::RichText::new("Name").size(12.0).color(Palette::TEXT_SECONDARY));
             ui.add_sized(
@@ -485,7 +494,7 @@ fn render_create_instance_modal(app: &mut SimpleLauncherApp, ctx: &egui::Context
             }
 
             ui.add_space(10.0);
-            ui.label(egui::RichText::new("Icon Color").size(12.0).color(Palette::TEXT_SECONDARY));
+            ui.label(egui::RichText::new("Icon").size(12.0).color(Palette::TEXT_SECONDARY));
             ui.horizontal(|ui| {
                 for (idx, col) in Palette::INSTANCE_COLORS.iter().enumerate() {
                     let (rect, resp) =
@@ -495,7 +504,7 @@ fn render_create_instance_modal(app: &mut SimpleLauncherApp, ctx: &egui::Context
                         Rounding::same(4.0),
                         *col,
                     );
-                    if app.create_color_idx == idx {
+                    if app.create_color_idx == idx && app.create_custom_icon_path.is_none() {
                         ui.painter().rect_stroke(
                             rect.shrink(1.0),
                             Rounding::same(5.0),
@@ -504,9 +513,34 @@ fn render_create_instance_modal(app: &mut SimpleLauncherApp, ctx: &egui::Context
                     }
                     if resp.clicked() {
                         app.create_color_idx = idx;
+                        app.create_custom_icon_path = None;
                     }
                 }
+
+                ui.add_space(8.0);
+                if ui.button("Upload Icon...").clicked() {
+                    if let Some(p) = rfd::FileDialog::new()
+                        .add_filter("Image", &["png", "jpg", "jpeg", "webp", "gif"])
+                        .pick_file()
+                    {
+                        app.create_custom_icon_path = Some(p);
+                    }
+                }
+                if app.create_custom_icon_path.is_some() && ui.button("Clear").clicked() {
+                    app.create_custom_icon_path = None;
+                }
             });
+            if let Some(ref icon_p) = app.create_custom_icon_path {
+                let name = icon_p
+                    .file_name()
+                    .map(|s| s.to_string_lossy().to_string())
+                    .unwrap_or_default();
+                ui.label(
+                    egui::RichText::new(format!("Custom icon: {}", name))
+                        .size(11.5)
+                        .color(Palette::GREEN_BRIGHT),
+                );
+            }
 
             ui.add_space(16.0);
             ui.separator();

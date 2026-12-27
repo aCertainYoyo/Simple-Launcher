@@ -7,8 +7,8 @@ A clean, fast Minecraft launcher written in Rust for Windows.
 ## Features
 
 - **Isolated Instances** — Vanilla, Fabric, Forge, and NeoForge each get their own `mods/`, `saves/`, `config/`, `resourcepacks/`, and `shaderpacks/` folders.
-- **Modrinth & CurseForge Search** — Search either platform individually or both together for mods, modpacks, resource packs, and shaders with one-click installation and automatic dependency resolution.
-- **Modpack Support** — Install Modrinth `.mrpack` and CurseForge `.zip` modpacks directly, or import local `.mrpack` files.
+- **Modrinth Browser** — Search Modrinth for mods, modpacks, resource packs, and shaders with one-click installation and automatic dependency resolution.
+- **Modpack Import & Custom Icons** — Import local Modrinth `.mrpack` and CurseForge `.zip` modpacks, and upload custom PNG/JPG/WebP/GIF icons for any instance or modpack.
 - **Automatic Java Runtimes** — Downloads and manages the exact official Mojang Java runtime required per Minecraft version (Java 8 / 17 / 21), with optional custom Java overrides.
 - **Accounts** — Microsoft Account device-code sign-in and offline local profiles.
 - **Auto-Updates** — Checks GitHub Releases on startup and updates in place with SHA-256 verification.

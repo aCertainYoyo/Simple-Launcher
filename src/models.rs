@@ -65,6 +65,9 @@ pub struct Instance {
     pub play_time_secs: u64,
     #[serde(default)]
     pub icon_color_idx: usize,
+    /// Relative filename (e.g. "icon.png") inside the instance directory if user uploaded a custom icon.
+    #[serde(default)]
+    pub custom_icon: Option<String>,
     #[serde(default)]
     pub notes: String,
     #[serde(default)]
@@ -102,6 +105,7 @@ impl Instance {
             last_played: None,
             play_time_secs: 0,
             icon_color_idx,
+            custom_icon: None,
             notes: String::new(),
             min_ram_mb: None,
             max_ram_mb: None,
@@ -260,119 +264,6 @@ pub struct InstalledMod {
     pub description: Option<String>,
     pub authors: Vec<String>,
     pub file_size: u64,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SearchSource {
-    Modrinth,
-    CurseForge,
-    Both,
-}
-
-impl SearchSource {
-    pub fn display_name(&self) -> &'static str {
-        match self {
-            SearchSource::Modrinth => "Modrinth",
-            SearchSource::CurseForge => "CurseForge",
-            SearchSource::Both => "Both",
-        }
-    }
-
-    pub fn all() -> [SearchSource; 3] {
-        [
-            SearchSource::Modrinth,
-            SearchSource::CurseForge,
-            SearchSource::Both,
-        ]
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum ContentProvider {
-    Modrinth,
-    CurseForge,
-}
-
-impl ContentProvider {
-    pub fn display_name(&self) -> &'static str {
-        match self {
-            ContentProvider::Modrinth => "Modrinth",
-            ContentProvider::CurseForge => "CurseForge",
-        }
-    }
-}
-
-#[allow(dead_code)]
-#[derive(Debug, Clone)]
-pub struct UnifiedSearchHit {
-    pub provider: ContentProvider,
-    pub project_id: String,
-    pub slug: String,
-    pub title: String,
-    pub description: String,
-    pub author: String,
-    pub categories: Vec<String>,
-    pub downloads: u64,
-    pub icon_url: Option<String>,
-    pub project_type: String,
-    pub website_url: String,
-}
-
-impl UnifiedSearchHit {
-    pub fn cache_key(&self) -> String {
-        format!("{:?}:{}", self.provider, self.project_id)
-    }
-
-    pub fn from_modrinth(hit: ModrinthSearchHit) -> Self {
-        let website_url = format!("https://modrinth.com/{}/{}", hit.project_type, hit.slug);
-        Self {
-            provider: ContentProvider::Modrinth,
-            project_id: hit.project_id,
-            slug: hit.slug,
-            title: hit.title,
-            description: hit.description,
-            author: hit.author,
-            categories: hit.categories,
-            downloads: hit.downloads,
-            icon_url: hit.icon_url,
-            project_type: hit.project_type,
-            website_url,
-        }
-    }
-}
-
-#[allow(dead_code)]
-#[derive(Debug, Clone)]
-pub struct UnifiedVersion {
-    pub provider: ContentProvider,
-    pub id: String,
-    pub project_id: String,
-    pub name: String,
-    pub version_number: String,
-    pub version_type: String,
-    pub game_versions: Vec<String>,
-    pub loaders: Vec<String>,
-    pub download_blocked: bool,
-    pub raw_modrinth: Option<ModrinthVersion>,
-    pub raw_curseforge: Option<crate::api::curseforge::CurseForgeFile>,
-}
-
-impl UnifiedVersion {
-    pub fn from_modrinth(v: ModrinthVersion) -> Self {
-        Self {
-            provider: ContentProvider::Modrinth,
-            id: v.id.clone(),
-            project_id: v.project_id.clone(),
-            name: v.name.clone(),
-            version_number: v.version_number.clone(),
-            version_type: v.version_type.clone(),
-            game_versions: v.game_versions.clone(),
-            loaders: v.loaders.clone(),
-            download_blocked: false,
-            raw_modrinth: Some(v),
-            raw_curseforge: None,
-        }
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

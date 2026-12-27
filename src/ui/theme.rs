@@ -1,4 +1,4 @@
-use crate::models::{ContentProvider, LoaderType};
+use crate::models::LoaderType;
 use eframe::egui::{self, Color32, Margin, Rounding, Stroke, Vec2};
 
 /// Clean neutral dark desktop launcher palette (Minecraft green primary actions,
@@ -35,9 +35,6 @@ impl Palette {
     pub const LOADER_FORGE: Color32 = Color32::from_rgb(110, 168, 254);
     pub const LOADER_NEOFORGE: Color32 = Color32::from_rgb(240, 136, 62);
 
-    pub const PROVIDER_MODRINTH: Color32 = Color32::from_rgb(27, 217, 106);
-    pub const PROVIDER_CURSEFORGE: Color32 = Color32::from_rgb(241, 100, 54);
-
     // Classic Minecraft block-inspired instance colors
     pub const INSTANCE_COLORS: [Color32; 6] = [
         Color32::from_rgb(63, 185, 80),  // Grass
@@ -55,13 +52,6 @@ pub fn loader_color(loader: LoaderType) -> Color32 {
         LoaderType::Fabric => Palette::LOADER_FABRIC,
         LoaderType::Forge => Palette::LOADER_FORGE,
         LoaderType::NeoForge => Palette::LOADER_NEOFORGE,
-    }
-}
-
-pub fn provider_color(provider: ContentProvider) -> Color32 {
-    match provider {
-        ContentProvider::Modrinth => Palette::PROVIDER_MODRINTH,
-        ContentProvider::CurseForge => Palette::PROVIDER_CURSEFORGE,
     }
 }
 

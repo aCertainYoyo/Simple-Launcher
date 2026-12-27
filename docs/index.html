@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Simple Launcher — Minecraft Launcher</title>
-  <meta name="description" content="A fast, lightweight Minecraft launcher written in Rust with Modrinth, CurseForge, Fabric, Forge, and NeoForge support." />
+  <meta name="description" content="A fast, lightweight Minecraft launcher written in Rust with Modrinth browsing, CurseForge zip and .mrpack import, custom icons, and auto-updates." />
   <link rel="icon" type="image/svg+xml" href="assets/logo.svg" />
   <link rel="icon" type="image/png" href="assets/logo.png" />
   <link rel="stylesheet" href="style.css" />
@@ -31,13 +31,13 @@
         <div class="hero-copy">
           <div class="version-pill">
             <span class="dot"></span>
-            <span id="latest-version">v1.0.0</span>
+            <span id="latest-version">v1.1.0</span>
             <span class="sep">·</span>
             <span>Windows 64-bit</span>
           </div>
           <h1>A clean, fast Minecraft launcher.</h1>
           <p class="lead">
-            Manage isolated Vanilla, Fabric, Forge, and NeoForge instances, search Modrinth and CurseForge side by side, and stay updated automatically — all in one small native Rust app.
+            Manage isolated Vanilla, Fabric, Forge, and NeoForge instances, browse Modrinth mods and modpacks, import CurseForge .zip and .mrpack archives, customize pack icons, and stay updated automatically.
           </p>
           <div class="hero-actions" id="download">
             <a id="download-setup" class="btn btn-primary" href="https://github.com/aCertainYoyo/Simple-Launcher/releases/latest">
@@ -71,7 +71,7 @@
                 <img src="assets/logo.svg" alt="" width="24" height="24" />
                 <div>
                   <strong>Simple Launcher</strong>
-                  <small>v1.0.0</small>
+                  <small>v1.1.0</small>
                 </div>
               </div>
               <div class="mock-nav">
@@ -160,8 +160,8 @@
             <p>Install and launch Vanilla, Fabric, Forge, and NeoForge in separate folders so mods, configs, and worlds never conflict.</p>
           </div>
           <div class="feature-card">
-            <h3>Modrinth + CurseForge</h3>
-            <p>Browse mods, modpacks, resource packs, and shaders from both platforms in one tab with automatic dependency installation.</p>
+            <h3>Modrinth + Pack Imports</h3>
+            <p>Browse Modrinth mods, modpacks, resource packs, and shaders with one-click dependencies, plus import local CurseForge .zip and .mrpack packs with custom icons.</p>
           </div>
           <div class="feature-card">
             <h3>Automatic Java Runtimes</h3>

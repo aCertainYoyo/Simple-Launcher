@@ -1,8 +1,8 @@
 [package]
 name = "simple-launcher"
-version = "1.0.0"
+version = "1.1.0"
 edition = "2021"
-description = "Simple Launcher — A fast, clean Minecraft launcher with Modrinth and CurseForge support"
+description = "Simple Launcher — A fast, clean Minecraft launcher with Modrinth search, modpack import, and custom icons"
 license = "MIT"
 repository = "https://github.com/aCertainYoyo/Simple-Launcher"
 build = "build.rs"

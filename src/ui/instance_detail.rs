@@ -26,26 +26,44 @@ pub fn render_instance_detail(app: &mut SimpleLauncherApp, ui: &mut egui::Ui, in
 
     panel_card().show(ui, |ui| {
         ui.set_width(ui.available_width());
+        let mut pick_icon_clicked = false;
         ui.horizontal(|ui| {
-            let (icon_rect, _) = ui.allocate_exact_size(Vec2::splat(44.0), egui::Sense::hover());
-            let bg = Color32::from_rgba_unmultiplied(accent.r(), accent.g(), accent.b(), 34);
-            ui.painter().rect_filled(icon_rect, Rounding::same(8.0), bg);
-            ui.painter()
-                .rect_stroke(icon_rect, Rounding::same(8.0), Stroke::new(1.0_f32, accent));
-            let letter = inst_snapshot
-                .name
-                .chars()
-                .next()
-                .unwrap_or('M')
-                .to_uppercase()
-                .to_string();
-            ui.painter().text(
-                icon_rect.center(),
-                egui::Align2::CENTER_CENTER,
-                letter,
-                egui::FontId::proportional(20.0),
-                accent,
-            );
+            let icon_size = Vec2::splat(46.0);
+            let icon_resp = if let Some(tex) = app.ensure_instance_icon(ui.ctx(), &inst_snapshot) {
+                ui.add(
+                    egui::Image::new(&tex)
+                        .fit_to_exact_size(icon_size)
+                        .rounding(Rounding::same(8.0))
+                        .sense(egui::Sense::click()),
+                )
+            } else {
+                let (icon_rect, resp) = ui.allocate_exact_size(icon_size, egui::Sense::click());
+                let bg = Color32::from_rgba_unmultiplied(accent.r(), accent.g(), accent.b(), 34);
+                ui.painter().rect_filled(icon_rect, Rounding::same(8.0), bg);
+                ui.painter()
+                    .rect_stroke(icon_rect, Rounding::same(8.0), Stroke::new(1.0_f32, accent));
+                let letter = inst_snapshot
+                    .name
+                    .chars()
+                    .next()
+                    .unwrap_or('M')
+                    .to_uppercase()
+                    .to_string();
+                ui.painter().text(
+                    icon_rect.center(),
+                    egui::Align2::CENTER_CENTER,
+                    letter,
+                    egui::FontId::proportional(20.0),
+                    accent,
+                );
+                resp
+            };
+            if icon_resp
+                .on_hover_text("Click to upload a custom icon")
+                .clicked()
+            {
+                pick_icon_clicked = true;
+            }
 
             ui.vertical(|ui| {
                 ui.label(
@@ -110,6 +128,9 @@ pub fn render_instance_detail(app: &mut SimpleLauncherApp, ui: &mut egui::Ui, in
                 }
             });
         });
+        if pick_icon_clicked {
+            app.pick_custom_icon_for_instance(instance_id);
+        }
     });
 
     ui.add_space(8.0);
@@ -225,7 +246,7 @@ fn render_mods_tab(app: &mut SimpleLauncherApp, ui: &mut egui::Ui, inst: &crate:
                 ui.add_space(24.0);
                 ui.label(egui::RichText::new("No mods installed").strong());
                 ui.label(
-                    egui::RichText::new("Click '+ Add Mods' to browse Modrinth and CurseForge.")
+                    egui::RichText::new("Click '+ Add Mods' to browse Modrinth.")
                         .color(Palette::TEXT_SECONDARY),
                 );
                 ui.add_space(24.0);
@@ -356,6 +377,25 @@ fn render_instance_settings_tab(app: &mut SimpleLauncherApp, ui: &mut egui::Ui, 
                     dirty = true;
                 }
             });
+
+            ui.add_space(6.0);
+            let mut upload_icon = false;
+            let mut reset_icon = false;
+            ui.horizontal(|ui| {
+                ui.label("Icon:");
+                if ui.button("Upload Custom Icon...").clicked() {
+                    upload_icon = true;
+                }
+                if app.instances[idx].custom_icon.is_some() && ui.button("Reset to Default").clicked() {
+                    reset_icon = true;
+                }
+            });
+            if upload_icon {
+                app.pick_custom_icon_for_instance(&inst_id);
+            }
+            if reset_icon {
+                app.reset_custom_icon_for_instance(&inst_id);
+            }
 
             ui.add_space(10.0);
             ui.separator();
