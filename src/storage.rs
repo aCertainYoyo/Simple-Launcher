@@ -86,6 +86,22 @@ impl Storage {
         self.skins_dir().join(format!("{}.png", skin_id))
     }
 
+    pub fn default_skins_dir(&self) -> PathBuf {
+        self.skins_dir().join("default_skins")
+    }
+
+    pub fn capes_dir(&self) -> PathBuf {
+        self.skins_dir().join("capes")
+    }
+
+    pub fn cape_file_path(&self, cape_id: &str) -> PathBuf {
+        let safe: String = cape_id
+            .chars()
+            .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
+            .collect();
+        self.capes_dir().join(format!("{}.png", safe))
+    }
+
     pub fn load_skin_history(&self) -> Vec<SkinHistoryEntry> {
         let path = self.skins_dir().join("history.json");
         let mut entries: Vec<SkinHistoryEntry> = fs::read_to_string(&path)

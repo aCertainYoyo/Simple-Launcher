@@ -157,6 +157,17 @@ pub enum AccountKind {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MinecraftCape {
+    pub id: String,
+    #[serde(default)]
+    pub state: String,
+    #[serde(default)]
+    pub url: String,
+    #[serde(default)]
+    pub alias: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Account {
     pub id: String,
     pub username: String,
@@ -172,6 +183,8 @@ pub struct Account {
     pub xuid: Option<String>,
     #[serde(default)]
     pub skin_url: Option<String>,
+    #[serde(default)]
+    pub capes: Vec<MinecraftCape>,
 }
 
 impl Account {
@@ -187,7 +200,14 @@ impl Account {
             expires_at: None,
             xuid: None,
             skin_url: None,
+            capes: Vec::new(),
         }
+    }
+
+    pub fn active_cape(&self) -> Option<&MinecraftCape> {
+        self.capes
+            .iter()
+            .find(|c| c.state.eq_ignore_ascii_case("ACTIVE"))
     }
 
     pub fn is_token_expired(&self) -> bool {

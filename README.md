@@ -10,7 +10,7 @@ A clean, fast Minecraft launcher written in Rust for Windows, macOS, and Linux.
 - **Modrinth-Style Instance View** — Click any instance to manage `Mods`, `Resource Packs`, `Data Packs`, and `Shaders` with pill toggles, inline ad-free Modrinth browsing, `Files`, `Logs`, `Settings` (with custom icon uploads), and a three-dots (`⋮`) quick menu.
 - **Modpack Import & Export** — Import and export both Modrinth `.mrpack` and CurseForge `.zip` modpacks with custom icons.
 - **Automatic Java Runtimes** — Downloads and manages the exact official Mojang Java runtime required per Minecraft version (Java 8 / 17 / 21), with optional custom Java overrides.
-- **3D Skin Selector, Editor & Stealer** — Drag to rotate your Minecraft skin in 3D, paint pixels in the built-in editor, steal any player's skin by username, apply directly to your Minecraft account, and switch saved skins anytime.
+- **3D Skin & Cape Selector, Editor & Stealer** — Drag to rotate your Minecraft skin and official in-game cape in 3D, choose from all 9 official Minecraft default skins (Steve, Alex, Ari, Efe, Kai, Makena, Noor, Sunny, Zuri), equip owned Mojang capes visible to everyone in-game, paint pixels, or steal any player's skin by username.
 - **Accounts** — Built-in popout Microsoft Account sign-in (with Windows Hello passkeys), quick **Playing as** switcher with pixel-art head avatars, and offline local profiles.
 - **Auto-Updates** — Checks GitHub Releases on startup and updates in place with SHA-256 verification.
 

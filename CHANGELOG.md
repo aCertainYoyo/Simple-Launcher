@@ -1,5 +1,11 @@
 # Changelog
 
+## v1.2.3
+
+### What's New
+- **Real Official Minecraft Default Skins**: Replaced placeholder skins with all 9 real official Minecraft Java Edition default skins (**Steve, Alex, Ari, Efe, Kai, Makena, Noor, Sunny, and Zuri**) loaded directly from Mojang's official client assets and cached locally for instant offline access.
+- **Official In-Game Cape Selector & 3D Cape Preview**: Added an **In-Game Cape** picker inside **Edit Skin & Cape** showing **No Cape** plus every official Minecraft cape owned by your Microsoft account. Selecting a cape equips it directly via Mojang's API so everyone in-game sees it immediately, and renders your cape live on the interactive 3D character model (with quick `Front` / `Back (Cape)` flip buttons).
+
 ## v1.2.2
 
 ### What's New

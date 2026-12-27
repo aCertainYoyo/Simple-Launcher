@@ -1,6 +1,6 @@
-use crate::api::skins;
+use crate::api::skins::OfficialDefaultSkin;
 use crate::app::{SimpleLauncherApp, SkinRegion, SkinTab, SkinTool};
-use crate::models::{AccountKind, SkinHistoryEntry, SkinVariant};
+use crate::models::{AccountKind, MinecraftCape, SkinHistoryEntry, SkinVariant};
 use crate::ui::theme::{
     danger_button, green_button, page_title, panel_card, row_card, tag_badge, Palette,
 };
@@ -22,6 +22,28 @@ const QUICK_SWATCHES: [Color32; 12] = [
 ];
 
 pub fn render_skins(app: &mut SimpleLauncherApp, ui: &mut egui::Ui) {
+    // Automatically load real Mojang default skins once (cached permanently on disk)
+    if app.official_default_skins.is_empty()
+        && !app.default_skins_loading
+        && app.default_skins_error.is_none()
+    {
+        app.fetch_official_default_skins();
+    }
+
+    // Automatically sync owned Minecraft capes for active Microsoft account
+    if let Some(acc) = app.active_account().cloned() {
+        if acc.kind == AccountKind::Microsoft
+            && app.capes_synced_account_id.as_deref() != Some(acc.id.as_str())
+            && !app.capes_loading
+        {
+            app.refresh_account_capes();
+        }
+        // Ensure active cape texture is loaded for 3D rendering
+        for cape in &acc.capes {
+            let _ = app.ensure_cape_texture(ui.ctx(), cape);
+        }
+    }
+
     match app.skin_tab {
         SkinTab::Selector => render_skin_selector(app, ui),
         SkinTab::Editor => render_skin_editor(app, ui),
@@ -29,10 +51,9 @@ pub fn render_skins(app: &mut SimpleLauncherApp, ui: &mut egui::Ui) {
     }
 }
 
-/// Modrinth-style Skin Selector: 3D drag-to-rotate character stage on left + Saved & Default skins grid on right.
+/// Modrinth-style Skin Selector: 3D drag-to-rotate character stage (with cape!) on left + Saved & Official Default skins on right.
 fn render_skin_selector(app: &mut SimpleLauncherApp, ui: &mut egui::Ui) {
     app.ensure_editor_3d_texture(ui.ctx());
-    app.ensure_starter_skin_textures(ui.ctx());
 
     let is_ms_account = app
         .active_account()
@@ -42,8 +63,14 @@ fn render_skin_selector(app: &mut SimpleLauncherApp, ui: &mut egui::Ui) {
         .active_account()
         .map(|a| a.username.clone())
         .unwrap_or_else(|| "Player".to_string());
+    let active_cape_label = app
+        .active_account()
+        .and_then(|a| {
+            let cid = app.selected_cape_id.as_deref()?;
+            a.capes.iter().find(|c| c.id == cid).map(|c| c.alias.clone())
+        });
 
-    // Top Header Bar: "Skin selector" on left, Search + "+ Add skin" + "Steal skin" on right
+    // Top Header Bar
     ui.horizontal(|ui| {
         page_title(ui, "Skin selector");
 
@@ -101,12 +128,12 @@ fn render_skin_selector(app: &mut SimpleLauncherApp, ui: &mut egui::Ui) {
     let right_w = (ui.available_width() - stage_w - 18.0).max(300.0);
 
     ui.horizontal_top(|ui| {
-        // ---- LEFT STAGE: Nametag + Interactive 3D Character + Drag to rotate + Edit / Apply ----
+        // ---- LEFT STAGE: Nametag + Interactive 3D Character (with Cape!) + Edit / Apply ----
         ui.vertical(|ui| {
             ui.set_width(stage_w);
 
             ui.vertical_centered(|ui| {
-                ui.add_space(6.0);
+                ui.add_space(4.0);
 
                 // Floating dark monospace nametag pill
                 egui::Frame::none()
@@ -126,11 +153,10 @@ fn render_skin_selector(app: &mut SimpleLauncherApp, ui: &mut egui::Ui) {
                 ui.add_space(6.0);
 
                 // Interactive 3D rotatable character canvas
-                let canvas_size = Vec2::new(208.0, 290.0);
+                let canvas_size = Vec2::new(208.0, 286.0);
                 let (rect, resp) =
                     ui.allocate_exact_size(canvas_size, egui::Sense::click_and_drag());
 
-                // Subtle ground shadow ellipse under feet
                 let shadow_center = Pos2::new(rect.center().x, rect.bottom() - 20.0);
                 ui.painter().circle_filled(
                     shadow_center,
@@ -163,27 +189,46 @@ fn render_skin_selector(app: &mut SimpleLauncherApp, ui: &mut egui::Ui) {
                     app.skin_3d_dirty = true;
                 }
 
-                ui.add_space(4.0);
-                ui.label(
-                    egui::RichText::new("↔  Drag to rotate")
-                        .size(12.0)
-                        .color(Palette::TEXT_MUTED),
-                );
+                ui.add_space(2.0);
+                ui.horizontal(|ui| {
+                    ui.add_space(42.0);
+                    ui.label(
+                        egui::RichText::new("↔  Drag to rotate")
+                            .size(11.5)
+                            .color(Palette::TEXT_MUTED),
+                    );
+                    if ui
+                        .small_button("Flip")
+                        .on_hover_text("Rotate 180° to inspect front / back & cape")
+                        .clicked()
+                    {
+                        app.skin_3d_yaw += std::f32::consts::PI;
+                        app.skin_3d_dirty = true;
+                    }
+                });
 
-                ui.add_space(10.0);
+                if let Some(ref cape_name) = active_cape_label {
+                    ui.label(
+                        egui::RichText::new(format!("Cape: {}", cape_name))
+                            .size(11.5)
+                            .color(Palette::GREEN_BRIGHT),
+                    );
+                }
 
-                // Edit skin button (Modrinth style)
+                ui.add_space(8.0);
+
+                // Edit skin & cape button
                 if ui
                     .add(
                         egui::Button::new(
-                            egui::RichText::new("✎  Edit skin")
+                            egui::RichText::new("✎  Edit skin & cape")
                                 .size(13.0)
                                 .color(Palette::TEXT_PRIMARY),
                         )
                         .fill(Palette::BG_ELEVATED)
                         .stroke(Stroke::new(1.0_f32, Palette::BORDER))
                         .rounding(Rounding::same(8.0))
-                        .min_size(Vec2::new(130.0, 32.0)),
+                        .min_size(Vec2::new(160.0, 32.0)),
                     )
                     .clicked()
                 {
@@ -192,7 +237,7 @@ fn render_skin_selector(app: &mut SimpleLauncherApp, ui: &mut egui::Ui) {
 
                 ui.add_space(8.0);
 
-                // Classic / Slim model selector
+                // Classic / Slim toggle
                 ui.horizontal(|ui| {
                     ui.add_space(28.0);
                     for v in [SkinVariant::Classic, SkinVariant::Slim] {
@@ -287,7 +332,7 @@ fn render_skin_selector(app: &mut SimpleLauncherApp, ui: &mut egui::Ui) {
 
         ui.add_space(16.0);
 
-        // ---- RIGHT SIDE: Saved Skins + Default Skins Grids ----
+        // ---- RIGHT SIDE: Saved Skins + Real Official Minecraft Default Skins ----
         ui.vertical(|ui| {
             ui.set_width(right_w);
 
@@ -298,7 +343,8 @@ fn render_skin_selector(app: &mut SimpleLauncherApp, ui: &mut egui::Ui) {
             let mut select_history: Option<SkinHistoryEntry> = None;
             let mut equip_history: Option<SkinHistoryEntry> = None;
             let mut delete_history_id: Option<String> = None;
-            let mut select_starter: Option<usize> = None;
+            let mut select_default: Option<OfficialDefaultSkin> = None;
+            let mut retry_defaults = false;
 
             egui::ScrollArea::vertical()
                 .id_salt("skin_selector_grid_scroll")
@@ -372,7 +418,7 @@ fn render_skin_selector(app: &mut SimpleLauncherApp, ui: &mut egui::Ui) {
 
                     ui.add_space(12.0);
 
-                    // Section 2: Default starter skins (Modrinth-style bottom grid)
+                    // Section 2: Real Official Minecraft Default Skins (Steve, Alex, Ari, Efe, Kai, Makena, Noor, Sunny, Zuri)
                     egui::CollapsingHeader::new(
                         egui::RichText::new("Default skins")
                             .size(14.0)
@@ -382,41 +428,75 @@ fn render_skin_selector(app: &mut SimpleLauncherApp, ui: &mut egui::Ui) {
                     .default_open(true)
                     .show(ui, |ui| {
                         ui.add_space(6.0);
-                        let starters: Vec<(usize, String, egui::TextureHandle)> = app
-                            .starter_skin_textures
-                            .iter()
-                            .enumerate()
-                            .filter(|(_, (name, _, _))| {
-                                q.is_empty() || name.to_ascii_lowercase().contains(&q)
-                            })
-                            .map(|(i, (name, _, tex))| (i, name.clone(), tex.clone()))
-                            .collect();
-
-                        for chunk in starters.chunks(cols) {
+                        if app.default_skins_loading {
                             ui.horizontal(|ui| {
-                                ui.spacing_mut().item_spacing.x = 10.0;
-                                for (idx, name, tex) in chunk {
-                                    let is_selected = app.skin_editor_name == *name
-                                        && app.active_skin_sha256.is_none();
-                                    let (clicked, _, _) = draw_skin_selector_card(
-                                        ui,
-                                        card_w,
-                                        name,
-                                        Some(tex),
-                                        is_selected,
-                                        false,
-                                        false,
-                                    );
-                                    if clicked {
-                                        select_starter = Some(*idx);
-                                    }
-                                }
+                                ui.spinner();
+                                ui.label(
+                                    egui::RichText::new(
+                                        "Loading official Minecraft default skins...",
+                                    )
+                                    .size(12.5)
+                                    .color(Palette::TEXT_SECONDARY),
+                                );
                             });
-                            ui.add_space(10.0);
+                        } else if app.official_default_skins.is_empty() {
+                            row_card().show(ui, |ui| {
+                                ui.set_width(ui.available_width());
+                                ui.horizontal(|ui| {
+                                    let msg = app
+                                        .default_skins_error
+                                        .as_deref()
+                                        .unwrap_or("Official default skins unavailable offline.");
+                                    ui.label(
+                                        egui::RichText::new(msg)
+                                            .size(12.0)
+                                            .color(Palette::TEXT_SECONDARY),
+                                    );
+                                    if ui.button("Retry").clicked() {
+                                        retry_defaults = true;
+                                    }
+                                });
+                            });
+                        } else {
+                            let defaults: Vec<OfficialDefaultSkin> = app
+                                .official_default_skins
+                                .iter()
+                                .filter(|ds| {
+                                    q.is_empty() || ds.name.to_ascii_lowercase().contains(&q)
+                                })
+                                .cloned()
+                                .collect();
+
+                            for chunk in defaults.chunks(cols) {
+                                ui.horizontal(|ui| {
+                                    ui.spacing_mut().item_spacing.x = 10.0;
+                                    for ds in chunk {
+                                        let tex = app.ensure_default_skin_texture(ui.ctx(), ds);
+                                        let is_selected = app.skin_editor_name == ds.name
+                                            && app.active_skin_sha256.is_none();
+                                        let (clicked, _, _) = draw_skin_selector_card(
+                                            ui,
+                                            card_w,
+                                            &ds.name,
+                                            Some(&tex),
+                                            is_selected,
+                                            false,
+                                            false,
+                                        );
+                                        if clicked {
+                                            select_default = Some(ds.clone());
+                                        }
+                                    }
+                                });
+                                ui.add_space(10.0);
+                            }
                         }
                     });
                 });
 
+            if retry_defaults {
+                app.fetch_official_default_skins();
+            }
             if let Some(entry) = select_history {
                 let p = app.storage.skin_file_path(&entry.id);
                 if let Ok(bytes) = std::fs::read(&p) {
@@ -438,23 +518,14 @@ fn render_skin_selector(app: &mut SimpleLauncherApp, ui: &mut egui::Ui) {
                     app.push_toast("Removed skin from saved skins.", false);
                 }
             }
-            if let Some(s_idx) = select_starter {
-                let presets = skins::make_starter_skins();
-                if let Some((name, variant, rgba)) = presets.into_iter().nth(s_idx) {
-                    app.skin_editor_rgba = rgba;
-                    app.skin_editor_variant = variant;
-                    app.skin_editor_name = name.to_string();
-                    app.active_skin_sha256 = None;
-                    app.skin_preview_dirty = true;
-                    app.skin_3d_dirty = true;
-                }
+            if let Some(ds) = select_default {
+                app.load_skin_into_editor(ds.name, ds.variant, &ds.png_bytes);
+                app.active_skin_sha256 = None;
             }
         });
     });
 }
 
-/// Draws a single Modrinth-style dark rounded skin card with a 3D thumbnail and optional active checkmark badge.
-/// Returns `(card_clicked, equip_clicked, delete_clicked)`.
 fn draw_skin_selector_card(
     ui: &mut egui::Ui,
     card_w: f32,
@@ -493,7 +564,6 @@ fn draw_skin_selector_card(
                     );
                 }
 
-                // White circle checkmark badge in top-right when active (matching Modrinth screenshot!)
                 if is_active {
                     let badge_c = Pos2::new(img_rect.right() - 10.0, img_rect.top() + 10.0);
                     ui.painter().circle_filled(badge_c, 9.5, Color32::WHITE);
@@ -568,10 +638,15 @@ fn draw_skin_selector_card(
 fn render_skin_editor(app: &mut SimpleLauncherApp, ui: &mut egui::Ui) {
     app.ensure_editor_3d_texture(ui.ctx());
 
-    let is_ms_account = app
-        .active_account()
+    let active_acc = app.active_account().cloned();
+    let is_ms_account = active_acc
+        .as_ref()
         .map(|a| a.kind == AccountKind::Microsoft)
         .unwrap_or(false);
+    let owned_capes: Vec<MinecraftCape> = active_acc
+        .as_ref()
+        .map(|a| a.capes.clone())
+        .unwrap_or_default();
 
     // Header row with back to Skin selector
     ui.horizontal(|ui| {
@@ -579,398 +654,654 @@ fn render_skin_editor(app: &mut SimpleLauncherApp, ui: &mut egui::Ui) {
             app.skin_tab = SkinTab::Selector;
         }
         ui.add_space(6.0);
-        page_title(ui, "Skin Editor");
+        page_title(ui, "Edit Skin & Cape");
     });
     ui.add_space(8.0);
 
-    ui.horizontal_top(|ui| {
-        // LEFT COLUMN: Interactive 3D rotatable preview + actions
-        ui.vertical(|ui| {
-            ui.set_width(248.0);
-            panel_card().show(ui, |ui| {
-                ui.set_width(ui.available_width());
+    let mut cape_pick: Option<(Option<String>, Option<String>)> = None;
+    let mut refresh_capes_clicked = false;
 
-                ui.vertical_centered(|ui| {
-                    let canvas_size = Vec2::new(190.0, 240.0);
-                    let (rect, resp) =
-                        ui.allocate_exact_size(canvas_size, egui::Sense::click_and_drag());
-                    ui.painter()
-                        .rect_filled(rect, Rounding::same(8.0), Palette::BG_INPUT);
-                    if let Some(ref tex) = app.skin_3d_texture {
-                        ui.painter().image(
-                            tex.id(),
-                            rect,
-                            Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
-                            Color32::WHITE,
-                        );
-                    }
-                    if resp.dragged() {
-                        let d = resp.drag_delta();
-                        app.skin_3d_yaw += d.x * 0.015;
-                        app.skin_3d_pitch = (app.skin_3d_pitch + d.y * 0.012).clamp(-0.65, 0.65);
-                        app.skin_3d_dirty = true;
-                    }
-                    if resp.double_clicked() {
-                        app.skin_3d_yaw = -0.42;
-                        app.skin_3d_pitch = 0.14;
-                        app.skin_3d_dirty = true;
-                    }
-                    ui.label(
-                        egui::RichText::new("↔ Drag to rotate  ·  Double-click reset")
-                            .size(10.5)
-                            .color(Palette::TEXT_MUTED),
-                    );
-                });
+    egui::ScrollArea::vertical()
+        .id_salt("skin_editor_outer_scroll")
+        .show(ui, |ui| {
+            ui.horizontal_top(|ui| {
+                // LEFT COLUMN: Interactive 3D rotatable preview (showing cape!) + skin actions
+                ui.vertical(|ui| {
+                    ui.set_width(248.0);
+                    panel_card().show(ui, |ui| {
+                        ui.set_width(ui.available_width());
 
-                ui.add_space(6.0);
+                        ui.vertical_centered(|ui| {
+                            let canvas_size = Vec2::new(190.0, 236.0);
+                            let (rect, resp) =
+                                ui.allocate_exact_size(canvas_size, egui::Sense::click_and_drag());
+                            ui.painter()
+                                .rect_filled(rect, Rounding::same(8.0), Palette::BG_INPUT);
+                            if let Some(ref tex) = app.skin_3d_texture {
+                                ui.painter().image(
+                                    tex.id(),
+                                    rect,
+                                    Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+                                    Color32::WHITE,
+                                );
+                            }
+                            if resp.hovered() {
+                                ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
+                            }
+                            if resp.dragged() {
+                                ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+                                let d = resp.drag_delta();
+                                app.skin_3d_yaw += d.x * 0.015;
+                                app.skin_3d_pitch =
+                                    (app.skin_3d_pitch + d.y * 0.012).clamp(-0.65, 0.65);
+                                app.skin_3d_dirty = true;
+                            }
+                            if resp.double_clicked() {
+                                app.skin_3d_yaw = -0.42;
+                                app.skin_3d_pitch = 0.14;
+                                app.skin_3d_dirty = true;
+                            }
 
-                if ui
-                    .checkbox(&mut app.skin_show_overlay, "Show overlay layer (hat/jacket)")
-                    .changed()
-                {
-                    app.skin_preview_dirty = true;
-                    app.skin_3d_dirty = true;
-                }
+                            ui.add_space(4.0);
+                            ui.horizontal(|ui| {
+                                ui.add_space(16.0);
+                                if ui.small_button("Front").clicked() {
+                                    app.skin_3d_yaw = -0.35;
+                                    app.skin_3d_pitch = 0.12;
+                                    app.skin_3d_dirty = true;
+                                }
+                                if ui.small_button("Back (Cape)").clicked() {
+                                    app.skin_3d_yaw = std::f32::consts::PI - 0.35;
+                                    app.skin_3d_pitch = 0.12;
+                                    app.skin_3d_dirty = true;
+                                }
+                                if ui.small_button("Reset").clicked() {
+                                    app.skin_3d_yaw = -0.42;
+                                    app.skin_3d_pitch = 0.14;
+                                    app.skin_3d_dirty = true;
+                                }
+                            });
+                        });
 
-                ui.horizontal(|ui| {
-                    for v in [SkinVariant::Classic, SkinVariant::Slim] {
-                        let active = app.skin_editor_variant == v;
-                        if ui.selectable_label(active, v.display_name()).clicked() && !active {
-                            app.skin_editor_variant = v;
+                        ui.add_space(6.0);
+
+                        if ui
+                            .checkbox(&mut app.skin_show_overlay, "Show overlay layer (hat/jacket)")
+                            .changed()
+                        {
                             app.skin_preview_dirty = true;
                             app.skin_3d_dirty = true;
                         }
-                    }
-                });
 
-                ui.add_space(6.0);
-                ui.label(
-                    egui::RichText::new("Skin Name")
-                        .size(11.5)
-                        .color(Palette::TEXT_SECONDARY),
-                );
-                ui.add_sized(
-                    [ui.available_width(), 26.0],
-                    egui::TextEdit::singleline(&mut app.skin_editor_name)
-                        .hint_text("My Custom Skin"),
-                );
-
-                ui.add_space(8.0);
-
-                let apply_label = if app.skin_uploading {
-                    "Uploading to Minecraft..."
-                } else {
-                    "Apply to Minecraft"
-                };
-                if ui
-                    .add_enabled(
-                        !app.skin_uploading && is_ms_account,
-                        egui::Button::new(
-                            egui::RichText::new(apply_label)
-                                .strong()
-                                .color(Color32::WHITE),
-                        )
-                        .fill(Palette::GREEN)
-                        .stroke(Stroke::new(1.0_f32, Palette::GREEN_BRIGHT))
-                        .min_size(Vec2::new(ui.available_width(), 32.0)),
-                    )
-                    .clicked()
-                {
-                    app.apply_editor_skin_to_minecraft();
-                }
-
-                if !is_ms_account {
-                    ui.label(
-                        egui::RichText::new(
-                            "Sign in with Microsoft under Accounts to apply skins.",
-                        )
-                        .size(11.0)
-                        .color(Palette::WARN),
-                    );
-                }
-
-                ui.add_space(6.0);
-
-                ui.horizontal(|ui| {
-                    if ui
-                        .add_sized([106.0, 26.0], egui::Button::new("Upload PNG..."))
-                        .clicked()
-                    {
-                        app.upload_skin_png_dialog(false);
-                    }
-                    if ui
-                        .add_enabled(
-                            !app.skin_uploading && is_ms_account,
-                            egui::Button::new("Upload & Apply").min_size(Vec2::new(108.0, 26.0)),
-                        )
-                        .clicked()
-                    {
-                        app.upload_skin_png_dialog(true);
-                    }
-                });
-
-                ui.horizontal(|ui| {
-                    if ui
-                        .add_sized([106.0, 26.0], egui::Button::new("Save Skin"))
-                        .clicked()
-                    {
-                        app.save_editor_skin_to_history("Edited");
-                    }
-                    if ui
-                        .add_sized([108.0, 26.0], egui::Button::new("Export PNG..."))
-                        .clicked()
-                    {
-                        app.export_editor_skin_png();
-                    }
-                });
-            });
-        });
-
-        ui.add_space(10.0);
-
-        // RIGHT COLUMN: Interactive Pixel Canvas
-        ui.vertical(|ui| {
-            panel_card().show(ui, |ui| {
-                ui.set_width(ui.available_width());
-
-                ui.horizontal_wrapped(|ui| {
-                    ui.label(
-                        egui::RichText::new("Region:")
-                            .size(12.0)
-                            .color(Palette::TEXT_SECONDARY),
-                    );
-                    egui::ComboBox::from_id_salt("skin_region_select")
-                        .width(160.0)
-                        .selected_text(app.skin_editor_region.label())
-                        .show_ui(ui, |ui| {
-                            for reg in SkinRegion::all() {
-                                ui.selectable_value(&mut app.skin_editor_region, reg, reg.label());
+                        ui.horizontal(|ui| {
+                            for v in [SkinVariant::Classic, SkinVariant::Slim] {
+                                let active = app.skin_editor_variant == v;
+                                if ui.selectable_label(active, v.display_name()).clicked()
+                                    && !active
+                                {
+                                    app.skin_editor_variant = v;
+                                    app.skin_preview_dirty = true;
+                                    app.skin_3d_dirty = true;
+                                }
                             }
                         });
 
-                    ui.separator();
-
-                    for tool in [
-                        SkinTool::Pencil,
-                        SkinTool::Eraser,
-                        SkinTool::Fill,
-                        SkinTool::Eyedropper,
-                    ] {
-                        let active = app.skin_editor_tool == tool;
-                        let btn = egui::Button::new(egui::RichText::new(tool.label()).color(
-                            if active {
-                                Color32::WHITE
-                            } else {
-                                Palette::TEXT_SECONDARY
-                            },
-                        ))
-                        .fill(if active {
-                            Palette::GREEN
-                        } else {
-                            Palette::BG_ELEVATED
-                        });
-                        if ui.add(btn).clicked() {
-                            app.skin_editor_tool = tool;
-                        }
-                    }
-
-                    ui.separator();
-
-                    if ui
-                        .add_enabled(!app.skin_undo_stack.is_empty(), egui::Button::new("Undo"))
-                        .clicked()
-                    {
-                        app.skin_editor_undo();
-                    }
-                    if ui
-                        .add_enabled(!app.skin_redo_stack.is_empty(), egui::Button::new("Redo"))
-                        .clicked()
-                    {
-                        app.skin_editor_redo();
-                    }
-                    ui.checkbox(&mut app.skin_show_grid, "Grid");
-                });
-
-                ui.add_space(6.0);
-
-                ui.horizontal_wrapped(|ui| {
-                    ui.label(
-                        egui::RichText::new("Color:")
-                            .size(12.0)
-                            .color(Palette::TEXT_SECONDARY),
-                    );
-                    ui.color_edit_button_srgba(&mut app.skin_editor_color);
-                    ui.add_space(4.0);
-                    for sw in QUICK_SWATCHES {
-                        let (r, resp) =
-                            ui.allocate_exact_size(Vec2::splat(20.0), egui::Sense::click());
-                        ui.painter()
-                            .rect_filled(r.shrink(2.0), Rounding::same(3.0), sw);
-                        if app.skin_editor_color == sw {
-                            ui.painter().rect_stroke(
-                                r,
-                                Rounding::same(4.0),
-                                Stroke::new(1.5_f32, Color32::WHITE),
-                            );
-                        }
-                        if resp.clicked() {
-                            app.skin_editor_color = sw;
-                            if app.skin_editor_tool == SkinTool::Eraser {
-                                app.skin_editor_tool = SkinTool::Pencil;
-                            }
-                        }
-                    }
-                });
-
-                ui.add_space(8.0);
-
-                let (rx, ry, rw, rh) = app.skin_editor_region.rect();
-                let avail = ui.available_size();
-                let max_canvas_w = (avail.x - 12.0).max(200.0);
-                let max_canvas_h = (avail.y - 26.0).clamp(240.0, 440.0);
-                let cell = (max_canvas_w / rw as f32)
-                    .min(max_canvas_h / rh as f32)
-                    .floor()
-                    .clamp(5.0, 36.0);
-                let canvas_size = Vec2::new(cell * rw as f32, cell * rh as f32);
-
-                let (rect, resp) =
-                    ui.allocate_exact_size(canvas_size, egui::Sense::click_and_drag());
-                let painter = ui.painter_at(rect);
-
-                for py in 0..rh {
-                    for px in 0..rw {
-                        let gx = rx + px;
-                        let gy = ry + py;
-                        let idx = (gy * 64 + gx) * 4;
-                        let r = app.skin_editor_rgba[idx];
-                        let g = app.skin_editor_rgba[idx + 1];
-                        let b = app.skin_editor_rgba[idx + 2];
-                        let a = app.skin_editor_rgba[idx + 3];
-
-                        let cell_rect = Rect::from_min_size(
-                            Pos2::new(
-                                rect.min.x + px as f32 * cell,
-                                rect.min.y + py as f32 * cell,
-                            ),
-                            Vec2::splat(cell),
+                        ui.add_space(6.0);
+                        ui.label(
+                            egui::RichText::new("Skin Name")
+                                .size(11.5)
+                                .color(Palette::TEXT_SECONDARY),
+                        );
+                        ui.add_sized(
+                            [ui.available_width(), 26.0],
+                            egui::TextEdit::singleline(&mut app.skin_editor_name)
+                                .hint_text("My Custom Skin"),
                         );
 
-                        let chk = if (px + py) % 2 == 0 {
-                            Color32::from_rgb(34, 38, 46)
+                        ui.add_space(8.0);
+
+                        let apply_label = if app.skin_uploading {
+                            "Uploading to Minecraft..."
                         } else {
-                            Color32::from_rgb(24, 27, 33)
+                            "Apply Skin to Minecraft"
                         };
-                        painter.rect_filled(cell_rect, Rounding::ZERO, chk);
+                        if ui
+                            .add_enabled(
+                                !app.skin_uploading && is_ms_account,
+                                egui::Button::new(
+                                    egui::RichText::new(apply_label)
+                                        .strong()
+                                        .color(Color32::WHITE),
+                                )
+                                .fill(Palette::GREEN)
+                                .stroke(Stroke::new(1.0_f32, Palette::GREEN_BRIGHT))
+                                .min_size(Vec2::new(ui.available_width(), 32.0)),
+                            )
+                            .clicked()
+                        {
+                            app.apply_editor_skin_to_minecraft();
+                        }
 
-                        if a > 0 {
-                            painter.rect_filled(
-                                cell_rect,
-                                Rounding::ZERO,
-                                Color32::from_rgba_unmultiplied(r, g, b, a),
+                        if !is_ms_account {
+                            ui.label(
+                                egui::RichText::new(
+                                    "Sign in with Microsoft under Accounts to apply skins & capes.",
+                                )
+                                .size(11.0)
+                                .color(Palette::WARN),
                             );
                         }
 
-                        if app.skin_show_grid && cell >= 7.0 {
-                            painter.rect_stroke(
-                                cell_rect,
-                                Rounding::ZERO,
-                                Stroke::new(
-                                    0.5_f32,
-                                    Color32::from_rgba_unmultiplied(255, 255, 255, 22),
-                                ),
-                            );
-                        }
-                    }
-                }
-                painter.rect_stroke(
-                    rect,
-                    Rounding::ZERO,
-                    Stroke::new(1.0_f32, Palette::BORDER_HOVER),
-                );
+                        ui.add_space(6.0);
 
-                let mut hovered_coord: Option<(usize, usize)> = None;
-                if let Some(pos) = resp.hover_pos().or(resp.interact_pointer_pos()) {
-                    if rect.contains(pos) {
-                        let px = ((pos.x - rect.min.x) / cell).floor() as usize;
-                        let py = ((pos.y - rect.min.y) / cell).floor() as usize;
-                        if px < rw && py < rh {
-                            let gx = rx + px;
-                            let gy = ry + py;
-                            hovered_coord = Some((gx, gy));
-
-                            let hr = Rect::from_min_size(
-                                Pos2::new(
-                                    rect.min.x + px as f32 * cell,
-                                    rect.min.y + py as f32 * cell,
-                                ),
-                                Vec2::splat(cell),
-                            );
-                            painter.rect_stroke(
-                                hr,
-                                Rounding::ZERO,
-                                Stroke::new(1.5_f32, Color32::WHITE),
-                            );
-
-                            if resp.drag_started() || resp.clicked() {
-                                app.skin_editor_stroke_snapshot_taken = false;
+                        ui.horizontal(|ui| {
+                            if ui
+                                .add_sized([106.0, 26.0], egui::Button::new("Upload PNG..."))
+                                .clicked()
+                            {
+                                app.upload_skin_png_dialog(false);
                             }
+                            if ui
+                                .add_enabled(
+                                    !app.skin_uploading && is_ms_account,
+                                    egui::Button::new("Upload & Apply")
+                                        .min_size(Vec2::new(108.0, 26.0)),
+                                )
+                                .clicked()
+                            {
+                                app.upload_skin_png_dialog(true);
+                            }
+                        });
 
-                            if resp.clicked() || resp.dragged() {
-                                match app.skin_editor_tool {
-                                    SkinTool::Pencil => {
-                                        let c = app.skin_editor_color;
-                                        app.skin_editor_set_pixel(
-                                            gx,
-                                            gy,
-                                            [c.r(), c.g(), c.b(), 255],
-                                        );
-                                    }
-                                    SkinTool::Eraser => {
-                                        app.skin_editor_set_pixel(gx, gy, [0, 0, 0, 0]);
-                                    }
-                                    SkinTool::Eyedropper => {
-                                        let idx = (gy * 64 + gx) * 4;
-                                        if app.skin_editor_rgba[idx + 3] > 0 {
-                                            app.skin_editor_color = Color32::from_rgb(
-                                                app.skin_editor_rgba[idx],
-                                                app.skin_editor_rgba[idx + 1],
-                                                app.skin_editor_rgba[idx + 2],
-                                            );
-                                            app.skin_editor_tool = SkinTool::Pencil;
+                        ui.horizontal(|ui| {
+                            if ui
+                                .add_sized([106.0, 26.0], egui::Button::new("Save Skin"))
+                                .clicked()
+                            {
+                                app.save_editor_skin_to_history("Edited");
+                            }
+                            if ui
+                                .add_sized([108.0, 26.0], egui::Button::new("Export PNG..."))
+                                .clicked()
+                            {
+                                app.export_editor_skin_png();
+                            }
+                        });
+                    });
+                });
+
+                ui.add_space(10.0);
+
+                // RIGHT COLUMN: Official In-Game Cape Selector + Interactive Pixel Canvas
+                ui.vertical(|ui| {
+                    // ---- Official In-Game Cape Selector (visible to everyone in-game!) ----
+                    panel_card().show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        ui.horizontal(|ui| {
+                            ui.label(
+                                egui::RichText::new("In-Game Cape")
+                                    .size(14.5)
+                                    .strong()
+                                    .color(Palette::TEXT_PRIMARY),
+                            );
+                            tag_badge(ui, "Visible to everyone", Palette::GREEN_BRIGHT);
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    if is_ms_account {
+                                        if ui
+                                            .add_enabled(
+                                                !app.capes_loading && !app.cape_applying,
+                                                egui::Button::new("↻ Refresh Capes"),
+                                            )
+                                            .clicked()
+                                        {
+                                            refresh_capes_clicked = true;
+                                        }
+                                        if app.capes_loading || app.cape_applying {
+                                            ui.spinner();
                                         }
                                     }
-                                    SkinTool::Fill => {
-                                        if resp.clicked() {
-                                            let c = app.skin_editor_color;
-                                            app.skin_editor_flood_fill(
-                                                gx,
-                                                gy,
-                                                (rx, ry, rw, rh),
-                                                [c.r(), c.g(), c.b(), 255],
-                                            );
+                                },
+                            );
+                        });
+
+                        ui.add_space(6.0);
+
+                        if !is_ms_account {
+                            ui.label(
+                                egui::RichText::new(
+                                    "Sign in with a Microsoft account to view and equip your official Minecraft capes.",
+                                )
+                                .size(12.0)
+                                .color(Palette::TEXT_SECONDARY),
+                            );
+                        } else if owned_capes.is_empty() && !app.capes_loading {
+                            ui.label(
+                                egui::RichText::new(
+                                    "No capes found on this Minecraft account yet. Click 'Refresh Capes' after unlocking one.",
+                                )
+                                .size(12.0)
+                                .color(Palette::TEXT_SECONDARY),
+                            );
+                        } else {
+                            egui::ScrollArea::horizontal()
+                                .id_salt("editor_cape_picker_scroll")
+                                .show(ui, |ui| {
+                                    ui.horizontal(|ui| {
+                                        ui.spacing_mut().item_spacing.x = 8.0;
+
+                                        // Option 0: No Cape
+                                        let no_cape_active = app.selected_cape_id.is_none();
+                                        if draw_cape_card(
+                                            ui,
+                                            "No Cape",
+                                            None,
+                                            no_cape_active,
+                                            !app.cape_applying,
+                                        ) && !no_cape_active
+                                        {
+                                            cape_pick = Some((None, None));
+                                        }
+
+                                        // Owned Mojang capes
+                                        for cape in &owned_capes {
+                                            let tex = app.ensure_cape_texture(ui.ctx(), cape);
+                                            let active = app.selected_cape_id.as_deref()
+                                                == Some(cape.id.as_str());
+                                            let label = if cape.alias.trim().is_empty() {
+                                                "Minecraft Cape"
+                                            } else {
+                                                cape.alias.as_str()
+                                            };
+                                            if draw_cape_card(
+                                                ui,
+                                                label,
+                                                tex.as_ref(),
+                                                active,
+                                                !app.cape_applying,
+                                            ) && !active
+                                            {
+                                                cape_pick = Some((
+                                                    Some(cape.id.clone()),
+                                                    Some(label.to_string()),
+                                                ));
+                                                // Turn character around so user immediately sees their equipped cape!
+                                                app.skin_3d_yaw = std::f32::consts::PI - 0.35;
+                                                app.skin_3d_pitch = 0.12;
+                                                app.skin_3d_dirty = true;
+                                            }
+                                        }
+                                    });
+                                });
+                        }
+                    });
+
+                    ui.add_space(10.0);
+
+                    // ---- Interactive Pixel Canvas ----
+                    panel_card().show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+
+                        ui.horizontal_wrapped(|ui| {
+                            ui.label(
+                                egui::RichText::new("Region:")
+                                    .size(12.0)
+                                    .color(Palette::TEXT_SECONDARY),
+                            );
+                            egui::ComboBox::from_id_salt("skin_region_select")
+                                .width(160.0)
+                                .selected_text(app.skin_editor_region.label())
+                                .show_ui(ui, |ui| {
+                                    for reg in SkinRegion::all() {
+                                        ui.selectable_value(
+                                            &mut app.skin_editor_region,
+                                            reg,
+                                            reg.label(),
+                                        );
+                                    }
+                                });
+
+                            ui.separator();
+
+                            for tool in [
+                                SkinTool::Pencil,
+                                SkinTool::Eraser,
+                                SkinTool::Fill,
+                                SkinTool::Eyedropper,
+                            ] {
+                                let active = app.skin_editor_tool == tool;
+                                let btn = egui::Button::new(
+                                    egui::RichText::new(tool.label()).color(if active {
+                                        Color32::WHITE
+                                    } else {
+                                        Palette::TEXT_SECONDARY
+                                    }),
+                                )
+                                .fill(if active {
+                                    Palette::GREEN
+                                } else {
+                                    Palette::BG_ELEVATED
+                                });
+                                if ui.add(btn).clicked() {
+                                    app.skin_editor_tool = tool;
+                                }
+                            }
+
+                            ui.separator();
+
+                            if ui
+                                .add_enabled(
+                                    !app.skin_undo_stack.is_empty(),
+                                    egui::Button::new("Undo"),
+                                )
+                                .clicked()
+                            {
+                                app.skin_editor_undo();
+                            }
+                            if ui
+                                .add_enabled(
+                                    !app.skin_redo_stack.is_empty(),
+                                    egui::Button::new("Redo"),
+                                )
+                                .clicked()
+                            {
+                                app.skin_editor_redo();
+                            }
+                            ui.checkbox(&mut app.skin_show_grid, "Grid");
+                        });
+
+                        ui.add_space(6.0);
+
+                        ui.horizontal_wrapped(|ui| {
+                            ui.label(
+                                egui::RichText::new("Color:")
+                                    .size(12.0)
+                                    .color(Palette::TEXT_SECONDARY),
+                            );
+                            ui.color_edit_button_srgba(&mut app.skin_editor_color);
+                            ui.add_space(4.0);
+                            for sw in QUICK_SWATCHES {
+                                let (r, resp) = ui.allocate_exact_size(
+                                    Vec2::splat(20.0),
+                                    egui::Sense::click(),
+                                );
+                                ui.painter()
+                                    .rect_filled(r.shrink(2.0), Rounding::same(3.0), sw);
+                                if app.skin_editor_color == sw {
+                                    ui.painter().rect_stroke(
+                                        r,
+                                        Rounding::same(4.0),
+                                        Stroke::new(1.5_f32, Color32::WHITE),
+                                    );
+                                }
+                                if resp.clicked() {
+                                    app.skin_editor_color = sw;
+                                    if app.skin_editor_tool == SkinTool::Eraser {
+                                        app.skin_editor_tool = SkinTool::Pencil;
+                                    }
+                                }
+                            }
+                        });
+
+                        ui.add_space(8.0);
+
+                        let (rx, ry, rw, rh) = app.skin_editor_region.rect();
+                        let avail = ui.available_size();
+                        let max_canvas_w = (avail.x - 12.0).max(200.0);
+                        let max_canvas_h = (avail.y - 26.0).clamp(220.0, 380.0);
+                        let cell = (max_canvas_w / rw as f32)
+                            .min(max_canvas_h / rh as f32)
+                            .floor()
+                            .clamp(5.0, 34.0);
+                        let canvas_size = Vec2::new(cell * rw as f32, cell * rh as f32);
+
+                        let (rect, resp) =
+                            ui.allocate_exact_size(canvas_size, egui::Sense::click_and_drag());
+                        let painter = ui.painter_at(rect);
+
+                        for py in 0..rh {
+                            for px in 0..rw {
+                                let gx = rx + px;
+                                let gy = ry + py;
+                                let idx = (gy * 64 + gx) * 4;
+                                let r = app.skin_editor_rgba[idx];
+                                let g = app.skin_editor_rgba[idx + 1];
+                                let b = app.skin_editor_rgba[idx + 2];
+                                let a = app.skin_editor_rgba[idx + 3];
+
+                                let cell_rect = Rect::from_min_size(
+                                    Pos2::new(
+                                        rect.min.x + px as f32 * cell,
+                                        rect.min.y + py as f32 * cell,
+                                    ),
+                                    Vec2::splat(cell),
+                                );
+
+                                let chk = if (px + py) % 2 == 0 {
+                                    Color32::from_rgb(34, 38, 46)
+                                } else {
+                                    Color32::from_rgb(24, 27, 33)
+                                };
+                                painter.rect_filled(cell_rect, Rounding::ZERO, chk);
+
+                                if a > 0 {
+                                    painter.rect_filled(
+                                        cell_rect,
+                                        Rounding::ZERO,
+                                        Color32::from_rgba_unmultiplied(r, g, b, a),
+                                    );
+                                }
+
+                                if app.skin_show_grid && cell >= 7.0 {
+                                    painter.rect_stroke(
+                                        cell_rect,
+                                        Rounding::ZERO,
+                                        Stroke::new(
+                                            0.5_f32,
+                                            Color32::from_rgba_unmultiplied(255, 255, 255, 22),
+                                        ),
+                                    );
+                                }
+                            }
+                        }
+                        painter.rect_stroke(
+                            rect,
+                            Rounding::ZERO,
+                            Stroke::new(1.0_f32, Palette::BORDER_HOVER),
+                        );
+
+                        let mut hovered_coord: Option<(usize, usize)> = None;
+                        if let Some(pos) = resp.hover_pos().or(resp.interact_pointer_pos()) {
+                            if rect.contains(pos) {
+                                let px = ((pos.x - rect.min.x) / cell).floor() as usize;
+                                let py = ((pos.y - rect.min.y) / cell).floor() as usize;
+                                if px < rw && py < rh {
+                                    let gx = rx + px;
+                                    let gy = ry + py;
+                                    hovered_coord = Some((gx, gy));
+
+                                    let hr = Rect::from_min_size(
+                                        Pos2::new(
+                                            rect.min.x + px as f32 * cell,
+                                            rect.min.y + py as f32 * cell,
+                                        ),
+                                        Vec2::splat(cell),
+                                    );
+                                    painter.rect_stroke(
+                                        hr,
+                                        Rounding::ZERO,
+                                        Stroke::new(1.5_f32, Color32::WHITE),
+                                    );
+
+                                    if resp.drag_started() || resp.clicked() {
+                                        app.skin_editor_stroke_snapshot_taken = false;
+                                    }
+
+                                    if resp.clicked() || resp.dragged() {
+                                        match app.skin_editor_tool {
+                                            SkinTool::Pencil => {
+                                                let c = app.skin_editor_color;
+                                                app.skin_editor_set_pixel(
+                                                    gx,
+                                                    gy,
+                                                    [c.r(), c.g(), c.b(), 255],
+                                                );
+                                            }
+                                            SkinTool::Eraser => {
+                                                app.skin_editor_set_pixel(gx, gy, [0, 0, 0, 0]);
+                                            }
+                                            SkinTool::Eyedropper => {
+                                                let idx = (gy * 64 + gx) * 4;
+                                                if app.skin_editor_rgba[idx + 3] > 0 {
+                                                    app.skin_editor_color = Color32::from_rgb(
+                                                        app.skin_editor_rgba[idx],
+                                                        app.skin_editor_rgba[idx + 1],
+                                                        app.skin_editor_rgba[idx + 2],
+                                                    );
+                                                    app.skin_editor_tool = SkinTool::Pencil;
+                                                }
+                                            }
+                                            SkinTool::Fill => {
+                                                if resp.clicked() {
+                                                    let c = app.skin_editor_color;
+                                                    app.skin_editor_flood_fill(
+                                                        gx,
+                                                        gy,
+                                                        (rx, ry, rw, rh),
+                                                        [c.r(), c.g(), c.b(), 255],
+                                                    );
+                                                }
+                                            }
                                         }
                                     }
                                 }
                             }
                         }
-                    }
-                }
 
-                ui.add_space(4.0);
-                let coord_str = hovered_coord
-                    .map(|(x, y)| format!("Pixel ({}, {})  ·  Left-click / drag to paint", x, y))
-                    .unwrap_or_else(|| {
-                        "Left-click or drag on the canvas to edit pixels".to_string()
+                        ui.add_space(4.0);
+                        let coord_str = hovered_coord
+                            .map(|(x, y)| {
+                                format!("Pixel ({}, {})  ·  Left-click / drag to paint", x, y)
+                            })
+                            .unwrap_or_else(|| {
+                                "Left-click or drag on the canvas to edit pixels".to_string()
+                            });
+                        ui.label(
+                            egui::RichText::new(coord_str)
+                                .size(11.0)
+                                .color(Palette::TEXT_MUTED),
+                        );
                     });
-                ui.label(
-                    egui::RichText::new(coord_str)
-                        .size(11.0)
-                        .color(Palette::TEXT_MUTED),
-                );
+                });
             });
         });
-    });
+
+    if refresh_capes_clicked {
+        app.refresh_account_capes();
+    }
+    if let Some((cid, cname)) = cape_pick {
+        app.apply_cape_to_minecraft(cid, cname);
+    }
+}
+
+fn draw_cape_card(
+    ui: &mut egui::Ui,
+    label: &str,
+    tex: Option<&egui::TextureHandle>,
+    active: bool,
+    enabled: bool,
+) -> bool {
+    let resp = egui::Frame::none()
+        .fill(if active {
+            Palette::GREEN_BG
+        } else {
+            Color32::from_rgb(30, 33, 41)
+        })
+        .stroke(Stroke::new(
+            if active { 1.5_f32 } else { 1.0_f32 },
+            if active {
+                Palette::GREEN_BRIGHT
+            } else {
+                Palette::BORDER
+            },
+        ))
+        .rounding(Rounding::same(8.0))
+        .inner_margin(Margin::symmetric(8.0, 6.0))
+        .show(ui, |ui| {
+            ui.set_width(76.0);
+            ui.vertical_centered(|ui| {
+                let preview_sz = Vec2::new(34.0, 54.0);
+                let (rect, _) = ui.allocate_exact_size(preview_sz, egui::Sense::hover());
+                if let Some(t) = tex {
+                    ui.painter().image(
+                        t.id(),
+                        rect,
+                        Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+                        Color32::WHITE,
+                    );
+                    ui.painter().rect_stroke(
+                        rect,
+                        Rounding::same(2.0),
+                        Stroke::new(1.0_f32, Color32::from_black_alpha(90)),
+                    );
+                } else {
+                    // Clean "No Cape" placeholder
+                    ui.painter()
+                        .rect_filled(rect, Rounding::same(4.0), Palette::BG_INPUT);
+                    ui.painter().rect_stroke(
+                        rect,
+                        Rounding::same(4.0),
+                        Stroke::new(1.0_f32, Palette::BORDER),
+                    );
+                    ui.painter().text(
+                        rect.center(),
+                        egui::Align2::CENTER_CENTER,
+                        "⊘",
+                        egui::FontId::proportional(18.0),
+                        Palette::TEXT_MUTED,
+                    );
+                }
+
+                if active {
+                    let c = Pos2::new(rect.right() - 2.0, rect.top() + 2.0);
+                    ui.painter().circle_filled(c, 7.5, Palette::GREEN_BRIGHT);
+                    ui.painter().text(
+                        c,
+                        egui::Align2::CENTER_CENTER,
+                        "✓",
+                        egui::FontId::proportional(10.0),
+                        Color32::from_rgb(15, 22, 18),
+                    );
+                }
+
+                ui.add_space(3.0);
+                ui.add(
+                    egui::Label::new(
+                        egui::RichText::new(label)
+                            .size(11.0)
+                            .strong()
+                            .color(if active {
+                                Palette::GREEN_BRIGHT
+                            } else {
+                                Palette::TEXT_PRIMARY
+                            }),
+                    )
+                    .truncate(),
+                );
+            });
+        })
+        .response
+        .interact(if enabled {
+            egui::Sense::click()
+        } else {
+            egui::Sense::hover()
+        });
+
+    if enabled && resp.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    enabled && resp.clicked()
 }
 
 fn render_skin_stealer(app: &mut SimpleLauncherApp, ui: &mut egui::Ui) {

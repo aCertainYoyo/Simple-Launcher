@@ -1,4 +1,4 @@
-use crate::models::{Account, AccountKind, DeviceCodePrompt};
+use crate::models::{Account, AccountKind, DeviceCodePrompt, MinecraftCape};
 use anyhow::{anyhow, Context, Result};
 use base64::Engine as _;
 use chrono::{Duration, Utc};
@@ -101,6 +101,8 @@ struct MinecraftProfileResponse {
     name: String,
     #[serde(default)]
     skins: Vec<MinecraftSkin>,
+    #[serde(default)]
+    capes: Vec<MinecraftCape>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -594,6 +596,7 @@ async fn exchange_msa_token_for_account(
         expires_at: Some(Utc::now() + Duration::seconds(mc_auth.expires_in)),
         xuid: xui.xid.clone(),
         skin_url,
+        capes: profile.capes,
     })
 }
 

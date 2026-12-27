@@ -2,14 +2,14 @@ use crate::api::cf_import::{self, CurseForgeImportReport, LocalPackKind};
 use crate::api::export::{self, ExportFormat, ExportOptions, ExportSummary};
 use crate::api::loaders::{self, LoaderVersionOption};
 use crate::api::modrinth::{self, ModrinthSearchQuery};
-use crate::api::skins::{self, StolenSkin};
+use crate::api::skins::{self, OfficialDefaultSkin, StolenSkin};
 use crate::api::{auth, build_http_client, mojang};
 use crate::launcher::{self, LaunchEvent};
 use crate::models::{
     Account, AccountKind, DeviceCodePrompt, InstalledMod, Instance, LauncherSettings, LoaderType,
-    LogEntry, LogLevel, MinecraftVersionSummary, ModrinthProjectType, ModrinthSearchHit,
-    ModrinthSearchResponse, ModrinthSort, ModrinthVersion, ProgressState, SkinHistoryEntry,
-    SkinVariant,
+    LogEntry, LogLevel, MinecraftCape, MinecraftVersionSummary, ModrinthProjectType,
+    ModrinthSearchHit, ModrinthSearchResponse, ModrinthSort, ModrinthVersion, ProgressState,
+    SkinHistoryEntry, SkinVariant,
 };
 use crate::storage::Storage;
 use crate::ui;
@@ -208,6 +208,16 @@ pub enum AppMessage {
         png_bytes: Vec<u8>,
         result: Result<Account, String>,
     },
+    OfficialDefaultSkinsLoaded(Result<Vec<OfficialDefaultSkin>, String>),
+    AccountCapesLoaded(Result<Account, String>),
+    CapeTextureLoaded {
+        cape_id: String,
+        png_bytes: Vec<u8>,
+    },
+    CapeApplied {
+        cape_name: Option<String>,
+        result: Result<Account, String>,
+    },
     Launch(LaunchEvent),
     UpdateCheckFinished {
         manual: bool,
@@ -326,7 +336,17 @@ pub struct SimpleLauncherApp {
     pub skin_3d_texture: Option<egui::TextureHandle>,
     pub skin_search_query: String,
     pub active_skin_sha256: Option<String>,
-    pub starter_skin_textures: Vec<(String, SkinVariant, egui::TextureHandle)>,
+    pub official_default_skins: Vec<OfficialDefaultSkin>,
+    pub default_skins_loading: bool,
+    pub default_skins_error: Option<String>,
+    pub default_skin_textures: HashMap<String, egui::TextureHandle>,
+    pub capes_loading: bool,
+    pub cape_applying: bool,
+    pub capes_synced_account_id: Option<String>,
+    pub selected_cape_id: Option<String>,
+    pub cape_rgba_cache: HashMap<String, Vec<u8>>,
+    pub cape_preview_textures: HashMap<String, egui::TextureHandle>,
+    pub cape_in_flight: HashSet<String>,
     pub skin_uploading: bool,
 
     pub skin_stealer_query: String,
@@ -425,7 +445,10 @@ impl SimpleLauncherApp {
 
         let should_auto_check = settings.auto_check_updates;
 
-        // Pre-populate editor with most recent history skin if available, otherwise starter skin
+        let cached_default_skins =
+            skins::load_cached_official_default_skins(&storage).unwrap_or_default();
+
+        // Pre-populate editor with most recent history skin if available, otherwise real Steve or fallback
         let (initial_skin_rgba, initial_skin_variant, initial_skin_name, initial_skin_sha) =
             skin_history
                 .first()
@@ -433,6 +456,11 @@ impl SimpleLauncherApp {
                     let bytes = std::fs::read(storage.skin_file_path(&e.id)).ok()?;
                     let rgba = skins::decode_skin_to_64x64_rgba(&bytes).ok()?;
                     Some((rgba, e.variant, e.name.clone(), Some(e.sha256.clone())))
+                })
+                .or_else(|| {
+                    cached_default_skins.first().map(|s| {
+                        (s.rgba.clone(), s.variant, s.name.clone(), None)
+                    })
                 })
                 .unwrap_or_else(|| {
                     (
@@ -442,6 +470,14 @@ impl SimpleLauncherApp {
                         None,
                     )
                 });
+
+        let initial_cape_id = settings
+            .active_account_id
+            .as_ref()
+            .and_then(|id| accounts.iter().find(|a| &a.id == id))
+            .or_else(|| accounts.first())
+            .and_then(|a| a.active_cape())
+            .map(|c| c.id.clone());
 
         let default_export_opts = ExportOptions {
             format: ExportFormat::ModrinthMrpack,
@@ -542,7 +578,17 @@ impl SimpleLauncherApp {
             skin_3d_texture: None,
             skin_search_query: String::new(),
             active_skin_sha256: initial_skin_sha,
-            starter_skin_textures: Vec::new(),
+            official_default_skins: cached_default_skins,
+            default_skins_loading: false,
+            default_skins_error: None,
+            default_skin_textures: HashMap::new(),
+            capes_loading: false,
+            cape_applying: false,
+            capes_synced_account_id: None,
+            selected_cape_id: initial_cape_id,
+            cape_rgba_cache: HashMap::new(),
+            cape_preview_textures: HashMap::new(),
+            cape_in_flight: HashSet::new(),
             skin_uploading: false,
             skin_stealer_query: String::new(),
             skin_stealer_loading: false,
@@ -589,12 +635,18 @@ impl SimpleLauncherApp {
             return;
         }
         let (w, h) = (220usize, 300usize);
+        let cape_rgba = self
+            .selected_cape_id
+            .as_ref()
+            .and_then(|cid| self.cape_rgba_cache.get(cid))
+            .map(|v| v.as_slice());
         let rgba = skins::render_3d_character_rgba(
             &self.skin_editor_rgba,
             self.skin_editor_variant,
             self.skin_3d_yaw,
             self.skin_3d_pitch,
             self.skin_show_overlay,
+            cape_rgba,
             w,
             h,
         );
@@ -605,21 +657,148 @@ impl SimpleLauncherApp {
         self.skin_preview_dirty = false;
     }
 
-    pub fn ensure_starter_skin_textures(&mut self, ctx: &egui::Context) {
-        if !self.starter_skin_textures.is_empty() {
+    pub fn fetch_official_default_skins(&mut self) {
+        if self.default_skins_loading {
             return;
         }
-        let (w, h) = (112usize, 136usize);
-        for (name, variant, rgba) in skins::make_starter_skins() {
-            let rendered = skins::render_3d_character_rgba(&rgba, variant, -0.38, 0.14, true, w, h);
-            let tex = ctx.load_texture(
-                format!("starter_skin_{}", name),
-                egui::ColorImage::from_rgba_unmultiplied([w, h], &rendered),
-                egui::TextureOptions::LINEAR,
-            );
-            self.starter_skin_textures
-                .push((name.to_string(), variant, tex));
+        self.default_skins_loading = true;
+        self.default_skins_error = None;
+        let client = self.http.clone();
+        let storage = self.storage.clone();
+        let tx = self.tx.clone();
+        self.runtime.spawn(async move {
+            let res = skins::ensure_official_default_skins(&client, &storage)
+                .await
+                .map_err(|e| e.to_string());
+            let _ = tx.send(AppMessage::OfficialDefaultSkinsLoaded(res));
+        });
+    }
+
+    pub fn ensure_default_skin_texture(
+        &mut self,
+        ctx: &egui::Context,
+        ds: &OfficialDefaultSkin,
+    ) -> egui::TextureHandle {
+        if let Some(tex) = self.default_skin_textures.get(&ds.slug) {
+            return tex.clone();
         }
+        let (w, h) = (112usize, 136usize);
+        let rendered =
+            skins::render_3d_character_rgba(&ds.rgba, ds.variant, -0.38, 0.14, true, None, w, h);
+        let tex = ctx.load_texture(
+            format!("official_default_skin_{}", ds.slug),
+            egui::ColorImage::from_rgba_unmultiplied([w, h], &rendered),
+            egui::TextureOptions::LINEAR,
+        );
+        self.default_skin_textures
+            .insert(ds.slug.clone(), tex.clone());
+        tex
+    }
+
+    pub fn refresh_account_capes(&mut self) {
+        let Some(acc) = self.active_account().cloned() else {
+            return;
+        };
+        if acc.kind != AccountKind::Microsoft || self.capes_loading {
+            return;
+        }
+        self.capes_loading = true;
+        self.capes_synced_account_id = Some(acc.id.clone());
+        let client = self.http.clone();
+        let client_id = self.settings.azure_client_id.clone();
+        let tx = self.tx.clone();
+        self.runtime.spawn(async move {
+            let res = skins::fetch_account_profile_capes(&client, &client_id, &acc)
+                .await
+                .map_err(|e| e.to_string());
+            let _ = tx.send(AppMessage::AccountCapesLoaded(res));
+        });
+    }
+
+    pub fn ensure_cape_texture(
+        &mut self,
+        ctx: &egui::Context,
+        cape: &MinecraftCape,
+    ) -> Option<egui::TextureHandle> {
+        if let Some(tex) = self.cape_preview_textures.get(&cape.id) {
+            return Some(tex.clone());
+        }
+        // Check local cache first
+        let path = self.storage.cape_file_path(&cape.id);
+        if let Ok(bytes) = std::fs::read(&path) {
+            if let Some(rgba64) = skins::decode_cape_to_64x32_rgba(&bytes) {
+                self.cape_rgba_cache.insert(cape.id.clone(), rgba64);
+                if self.selected_cape_id.as_deref() == Some(cape.id.as_str()) {
+                    self.skin_3d_dirty = true;
+                }
+            }
+            if let Some((w, h, prev)) = skins::render_cape_preview_10x16(&bytes) {
+                let tex = ctx.load_texture(
+                    format!("cape_prev_{}", cape.id),
+                    egui::ColorImage::from_rgba_unmultiplied([w, h], &prev),
+                    egui::TextureOptions::NEAREST,
+                );
+                self.cape_preview_textures
+                    .insert(cape.id.clone(), tex.clone());
+                return Some(tex);
+            }
+        }
+        // Background fetch from Mojang cape CDN
+        if !cape.url.is_empty() && !self.cape_in_flight.contains(&cape.id) {
+            self.cape_in_flight.insert(cape.id.clone());
+            let client = self.http.clone();
+            let storage = self.storage.clone();
+            let cape_clone = cape.clone();
+            let tx = self.tx.clone();
+            self.runtime.spawn(async move {
+                if let Ok(png_bytes) =
+                    skins::ensure_cape_png_cached(&client, &storage, &cape_clone).await
+                {
+                    let _ = tx.send(AppMessage::CapeTextureLoaded {
+                        cape_id: cape_clone.id,
+                        png_bytes,
+                    });
+                }
+            });
+        }
+        None
+    }
+
+    pub fn apply_cape_to_minecraft(
+        &mut self,
+        cape_id: Option<String>,
+        cape_name: Option<String>,
+    ) {
+        if self.cape_applying {
+            return;
+        }
+        let Some(acc) = self.active_account().cloned() else {
+            self.push_toast("Sign in with a Microsoft account first.", true);
+            return;
+        };
+        if acc.kind != AccountKind::Microsoft {
+            self.push_toast("Equipping in-game capes requires a Microsoft account.", true);
+            return;
+        }
+
+        // Immediately preview the chosen cape on the 3D character
+        self.selected_cape_id = cape_id.clone();
+        self.skin_3d_dirty = true;
+        self.cape_applying = true;
+
+        let client = self.http.clone();
+        let client_id = self.settings.azure_client_id.clone();
+        let tx = self.tx.clone();
+        self.runtime.spawn(async move {
+            let res =
+                skins::set_active_cape_on_minecraft(&client, &client_id, &acc, cape_id.as_deref())
+                    .await
+                    .map_err(|e| e.to_string());
+            let _ = tx.send(AppMessage::CapeApplied {
+                cape_name,
+                result: res,
+            });
+        });
     }
 
     pub fn ensure_stolen_preview_textures(&mut self, ctx: &egui::Context, stolen: &StolenSkin) {
@@ -632,13 +811,15 @@ impl SimpleLauncherApp {
         }
         if let Ok(rgba) = skins::decode_skin_to_64x64_rgba(&stolen.png_bytes) {
             let (w, h) = (150usize, 240usize);
-            let frgba = skins::render_3d_character_rgba(&rgba, stolen.variant, -0.38, 0.12, true, w, h);
+            let frgba =
+                skins::render_3d_character_rgba(&rgba, stolen.variant, -0.38, 0.12, true, None, w, h);
             let brgba = skins::render_3d_character_rgba(
                 &rgba,
                 stolen.variant,
                 std::f32::consts::PI - 0.38,
                 0.12,
                 true,
+                None,
                 w,
                 h,
             );
@@ -667,7 +848,8 @@ impl SimpleLauncherApp {
         let bytes = std::fs::read(self.storage.skin_file_path(&entry.id)).ok()?;
         let rgba = skins::decode_skin_to_64x64_rgba(&bytes).ok()?;
         let (w, h) = (112usize, 136usize);
-        let prev = skins::render_3d_character_rgba(&rgba, entry.variant, -0.38, 0.14, true, w, h);
+        let prev =
+            skins::render_3d_character_rgba(&rgba, entry.variant, -0.38, 0.14, true, None, w, h);
         let tex = ctx.load_texture(
             format!("skin_hist_{}", entry.id),
             egui::ColorImage::from_rgba_unmultiplied([w, h], &prev),
@@ -724,6 +906,12 @@ impl SimpleLauncherApp {
     pub fn switch_active_account(&mut self, account_id: &str) {
         self.settings.active_account_id = Some(account_id.to_string());
         let _ = self.storage.save_settings(&self.settings);
+        self.capes_synced_account_id = None;
+        self.selected_cape_id = self
+            .active_account()
+            .and_then(|a| a.active_cape())
+            .map(|c| c.id.clone());
+        self.skin_3d_dirty = true;
     }
 
     pub fn skin_editor_set_pixel(&mut self, x: usize, y: usize, rgba: [u8; 4]) {
@@ -2243,9 +2431,13 @@ impl SimpleLauncherApp {
                             let name = acc.username.clone();
                             let id = acc.id.clone();
                             let uuid = acc.uuid.clone();
+                            let active_cape = acc.active_cape().map(|c| c.id.clone());
                             self.accounts.retain(|a| a.uuid != acc.uuid);
                             self.accounts.push(acc);
                             self.settings.active_account_id = Some(id.clone());
+                            self.selected_cape_id = active_cape;
+                            self.capes_synced_account_id = Some(id.clone());
+                            self.skin_3d_dirty = true;
                             let _ = self.storage.save_accounts(&self.accounts);
                             let _ = self.storage.save_settings(&self.settings);
                             self.push_toast(format!("Signed in as {}.", name), false);
@@ -2360,6 +2552,95 @@ impl SimpleLauncherApp {
                         Err(e) => {
                             self.push_toast(format!("Skin upload failed: {}", e), true);
                             self.push_log(LogLevel::Error, format!("Skin upload failed: {}", e));
+                        }
+                    }
+                }
+                AppMessage::OfficialDefaultSkinsLoaded(res) => {
+                    self.default_skins_loading = false;
+                    match res {
+                        Ok(list) => {
+                            self.default_skin_textures.clear();
+                            if self.skin_history.is_empty() && self.active_skin_sha256.is_none() {
+                                if let Some(steve) = list.first() {
+                                    self.skin_editor_rgba = steve.rgba.clone();
+                                    self.skin_editor_variant = steve.variant;
+                                    self.skin_editor_name = steve.name.clone();
+                                    self.skin_3d_dirty = true;
+                                }
+                            }
+                            self.official_default_skins = list;
+                        }
+                        Err(e) => {
+                            self.default_skins_error = Some(e);
+                        }
+                    }
+                }
+                AppMessage::AccountCapesLoaded(res) => {
+                    self.capes_loading = false;
+                    match res {
+                        Ok(updated_acc) => {
+                            let active_cape = updated_acc.active_cape().map(|c| c.id.clone());
+                            if let Some(existing) =
+                                self.accounts.iter_mut().find(|a| a.id == updated_acc.id)
+                            {
+                                *existing = updated_acc;
+                                let _ = self.storage.save_accounts(&self.accounts);
+                            }
+                            self.selected_cape_id = active_cape;
+                            self.skin_3d_dirty = true;
+                        }
+                        Err(e) => {
+                            self.push_log(LogLevel::Warn, format!("Could not load capes: {}", e));
+                        }
+                    }
+                }
+                AppMessage::CapeTextureLoaded { cape_id, png_bytes } => {
+                    self.cape_in_flight.remove(&cape_id);
+                    if let Some(rgba64) = skins::decode_cape_to_64x32_rgba(&png_bytes) {
+                        self.cape_rgba_cache.insert(cape_id.clone(), rgba64);
+                        if self.selected_cape_id.as_deref() == Some(cape_id.as_str()) {
+                            self.skin_3d_dirty = true;
+                        }
+                    }
+                    if let Some((w, h, prev)) = skins::render_cape_preview_10x16(&png_bytes) {
+                        let tex = ctx.load_texture(
+                            format!("cape_prev_{}", cape_id),
+                            egui::ColorImage::from_rgba_unmultiplied([w, h], &prev),
+                            egui::TextureOptions::NEAREST,
+                        );
+                        self.cape_preview_textures.insert(cape_id, tex);
+                    }
+                }
+                AppMessage::CapeApplied { cape_name, result } => {
+                    self.cape_applying = false;
+                    match result {
+                        Ok(updated_acc) => {
+                            let active_cape = updated_acc.active_cape().map(|c| c.id.clone());
+                            if let Some(existing) =
+                                self.accounts.iter_mut().find(|a| a.id == updated_acc.id)
+                            {
+                                *existing = updated_acc;
+                                let _ = self.storage.save_accounts(&self.accounts);
+                            }
+                            self.selected_cape_id = active_cape;
+                            self.skin_3d_dirty = true;
+                            if let Some(name) = cape_name {
+                                self.push_toast(
+                                    format!("Equipped '{}' cape — visible to everyone in-game!", name),
+                                    false,
+                                );
+                            } else {
+                                self.push_toast("Cape hidden in-game.", false);
+                            }
+                        }
+                        Err(e) => {
+                            // Revert preview to actual account active cape
+                            self.selected_cape_id = self
+                                .active_account()
+                                .and_then(|a| a.active_cape())
+                                .map(|c| c.id.clone());
+                            self.skin_3d_dirty = true;
+                            self.push_toast(format!("Cape change failed: {}", e), true);
                         }
                     }
                 }
@@ -2509,9 +2790,13 @@ impl eframe::App for SimpleLauncherApp {
             || self.update_checking
             || self.skin_stealer_loading
             || self.skin_uploading
+            || self.default_skins_loading
+            || self.capes_loading
+            || self.cape_applying
             || !self.installing_modrinth_ids.is_empty()
             || !self.icon_in_flight.is_empty()
             || !self.account_avatar_in_flight.is_empty()
+            || !self.cape_in_flight.is_empty()
             || self.running_instance_id.is_some()
             || !self.toasts.is_empty()
         {
