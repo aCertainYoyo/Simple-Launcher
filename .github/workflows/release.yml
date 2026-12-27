@@ -1,4 +1,4 @@
-name: Release Windows Build
+name: Release Multi-Platform Builds
 
 on:
   push:
@@ -10,7 +10,7 @@ permissions:
   contents: write
 
 jobs:
-  build-windows:
+  build-windows-x64:
     runs-on: windows-latest
     steps:
       - name: Checkout repository
@@ -25,58 +25,339 @@ jobs:
       - name: Run tests
         run: cargo test
 
-      - name: Build SimpleLauncher.exe
+      - name: Build SimpleLauncher.exe (x64)
         run: cargo build --release --bin SimpleLauncher
 
-      - name: Build SimpleLauncher-Setup.exe
+      - name: Build SimpleLauncher-Setup.exe (x64)
         run: cargo build --release --bin SimpleLauncher-Setup --features bundle-installer
 
-      - name: Generate SHA-256 checksums
+      - name: Package Windows x64 artifacts
         shell: pwsh
         run: |
-          $h1 = (Get-FileHash target/release/SimpleLauncher.exe -Algorithm SHA256).Hash.ToLower()
-          "$h1  SimpleLauncher.exe" | Set-Content target/release/SimpleLauncher.exe.sha256
-          $h2 = (Get-FileHash target/release/SimpleLauncher-Setup.exe -Algorithm SHA256).Hash.ToLower()
-          "$h2  SimpleLauncher-Setup.exe" | Set-Content target/release/SimpleLauncher-Setup.exe.sha256
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          Copy-Item target/release/SimpleLauncher.exe dist/SimpleLauncher.exe
+          Copy-Item target/release/SimpleLauncher-Setup.exe dist/SimpleLauncher-Setup.exe
+          $h1 = (Get-FileHash dist/SimpleLauncher.exe -Algorithm SHA256).Hash.ToLower()
+          "$h1  SimpleLauncher.exe" | Set-Content dist/SimpleLauncher.exe.sha256
+          $h2 = (Get-FileHash dist/SimpleLauncher-Setup.exe -Algorithm SHA256).Hash.ToLower()
+          "$h2  SimpleLauncher-Setup.exe" | Set-Content dist/SimpleLauncher-Setup.exe.sha256
+
+      - name: Upload Windows x64 artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: dist-windows-x64
+          path: dist/*
+
+  build-windows-arm64:
+    runs-on: windows-11-arm
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo artifacts
+        uses: Swatinem/rust-cache@v2
+
+      - name: Build SimpleLauncher.exe (ARM64)
+        run: cargo build --release --bin SimpleLauncher
+
+      - name: Build SimpleLauncher-Setup.exe (ARM64)
+        run: cargo build --release --bin SimpleLauncher-Setup --features bundle-installer
+
+      - name: Package Windows ARM64 artifacts
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          Copy-Item target/release/SimpleLauncher.exe dist/SimpleLauncher-windows-arm64.exe
+          Copy-Item target/release/SimpleLauncher-Setup.exe dist/SimpleLauncher-Setup-arm64.exe
+          $h1 = (Get-FileHash dist/SimpleLauncher-windows-arm64.exe -Algorithm SHA256).Hash.ToLower()
+          "$h1  SimpleLauncher-windows-arm64.exe" | Set-Content dist/SimpleLauncher-windows-arm64.exe.sha256
+          $h2 = (Get-FileHash dist/SimpleLauncher-Setup-arm64.exe -Algorithm SHA256).Hash.ToLower()
+          "$h2  SimpleLauncher-Setup-arm64.exe" | Set-Content dist/SimpleLauncher-Setup-arm64.exe.sha256
+
+      - name: Upload Windows ARM64 artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: dist-windows-arm64
+          path: dist/*
+
+  build-macos-arm64:
+    runs-on: macos-14
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin
+
+      - name: Cache Cargo artifacts
+        uses: Swatinem/rust-cache@v2
+
+      - name: Run tests
+        run: cargo test
+
+      - name: Build SimpleLauncher (macOS Apple Silicon)
+        run: cargo build --release --target aarch64-apple-darwin --bin SimpleLauncher
+
+      - name: Create macOS .app bundle and .dmg
+        shell: bash
+        run: |
+          set -euo pipefail
+          VER=$(grep -m1 '^version = ' Cargo.toml | sed 's/version = "\(.*\)"/\1/')
+          APP="Simple Launcher.app"
+          mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" dist
+
+          cp target/aarch64-apple-darwin/release/SimpleLauncher "$APP/Contents/MacOS/SimpleLauncher"
+          chmod +x "$APP/Contents/MacOS/SimpleLauncher"
+
+          # Generate .icns icon from assets/logo.png
+          ICONSET="AppIcon.iconset"
+          mkdir -p "$ICONSET"
+          for sz in 16 32 128 256 512; do
+            sips -z $sz $sz assets/logo.png --out "$ICONSET/icon_${sz}x${sz}.png" >/dev/null
+            sz2=$((sz * 2))
+            sips -z $sz2 $sz2 assets/logo.png --out "$ICONSET/icon_${sz}x${sz}@2x.png" >/dev/null
+          done
+          iconutil -c icns "$ICONSET" -o "$APP/Contents/Resources/AppIcon.icns"
+
+          cat > "$APP/Contents/Info.plist" <<EOF
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>CFBundleName</key>
+            <string>Simple Launcher</string>
+            <key>CFBundleDisplayName</key>
+            <string>Simple Launcher</string>
+            <key>CFBundleIdentifier</key>
+            <string>com.acertainyoyo.simplelauncher</string>
+            <key>CFBundleVersion</key>
+            <string>${VER}</string>
+            <key>CFBundleShortVersionString</key>
+            <string>${VER}</string>
+            <key>CFBundleExecutable</key>
+            <string>SimpleLauncher</string>
+            <key>CFBundleIconFile</key>
+            <string>AppIcon</string>
+            <key>CFBundlePackageType</key>
+            <string>APPL</string>
+            <key>LSMinimumSystemVersion</key>
+            <string>12.0</string>
+            <key>NSHighResolutionCapable</key>
+            <true/>
+          </dict>
+          </plist>
+          EOF
+
+          codesign --force --deep --sign - "$APP"
+
+          mkdir -p dmg_stage
+          cp -R "$APP" dmg_stage/
+          ln -s /Applications dmg_stage/Applications
+
+          hdiutil create \
+            -volname "Simple Launcher" \
+            -srcfolder dmg_stage \
+            -ov -format UDZO \
+            dist/SimpleLauncher-macos-arm64.dmg
+
+          (cd dist && shasum -a 256 SimpleLauncher-macos-arm64.dmg > SimpleLauncher-macos-arm64.dmg.sha256)
+
+      - name: Upload macOS Apple Silicon artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: dist-macos-arm64
+          path: dist/*
+
+  build-linux-x64:
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Linux build and packaging dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            pkg-config libssl-dev libgtk-3-dev \
+            libxkbcommon-dev libwayland-dev \
+            libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev \
+            dpkg-dev rpm file
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo artifacts
+        uses: Swatinem/rust-cache@v2
+
+      - name: Run tests
+        run: cargo test
+
+      - name: Build SimpleLauncher (Linux x64)
+        run: cargo build --release --bin SimpleLauncher
+
+      - name: Package AppImage, .deb, and .rpm
+        shell: bash
+        run: |
+          set -euo pipefail
+          VER=$(grep -m1 '^version = ' Cargo.toml | sed 's/version = "\(.*\)"/\1/')
+          mkdir -p dist
+
+          cat > simple-launcher.desktop <<EOF
+          [Desktop Entry]
+          Type=Application
+          Name=Simple Launcher
+          Comment=Clean, fast Minecraft launcher with Modrinth support
+          Exec=simple-launcher
+          Icon=simple-launcher
+          Categories=Game;
+          Terminal=false
+          EOF
+
+          # 1. Linux AppImage
+          mkdir -p AppDir/usr/bin AppDir/usr/share/applications AppDir/usr/share/icons/hicolor/256x256/apps
+          cp target/release/SimpleLauncher AppDir/usr/bin/simple-launcher
+          chmod +x AppDir/usr/bin/simple-launcher
+          cp simple-launcher.desktop AppDir/simple-launcher.desktop
+          cp simple-launcher.desktop AppDir/usr/share/applications/simple-launcher.desktop
+          cp assets/logo.png AppDir/simple-launcher.png
+          cp assets/logo.png AppDir/.DirIcon
+          cp assets/logo.png AppDir/usr/share/icons/hicolor/256x256/apps/simple-launcher.png
+
+          cat > AppDir/AppRun <<'EOF'
+          #!/bin/sh
+          HERE="$(dirname "$(readlink -f "$0")")"
+          exec "$HERE/usr/bin/simple-launcher" "$@"
+          EOF
+          chmod +x AppDir/AppRun
+
+          curl -fsSL -o appimagetool-x86_64.AppImage \
+            https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
+          chmod +x appimagetool-x86_64.AppImage
+          ARCH=x86_64 ./appimagetool-x86_64.AppImage --appimage-extract-and-run \
+            AppDir dist/SimpleLauncher-linux-x86_64.AppImage
+
+          # 2. Linux .deb (Debian / Ubuntu)
+          mkdir -p deb_root/DEBIAN deb_root/usr/bin deb_root/usr/share/applications deb_root/usr/share/icons/hicolor/256x256/apps
+          cp target/release/SimpleLauncher deb_root/usr/bin/simple-launcher
+          chmod 755 deb_root/usr/bin/simple-launcher
+          cp simple-launcher.desktop deb_root/usr/share/applications/simple-launcher.desktop
+          cp assets/logo.png deb_root/usr/share/icons/hicolor/256x256/apps/simple-launcher.png
+
+          cat > deb_root/DEBIAN/control <<EOF
+          Package: simple-launcher
+          Version: ${VER}
+          Section: games
+          Priority: optional
+          Architecture: amd64
+          Maintainer: aCertainYoyo <https://github.com/aCertainYoyo/Simple-Launcher>
+          Depends: libc6, libgtk-3-0, libssl3 | libssl1.1, libxkbcommon0
+          Description: Simple Launcher for Minecraft
+           A clean, fast Minecraft launcher with Modrinth browsing, modpack import/export, and 3D skin selector.
+          EOF
+          dpkg-deb --root-owner-group --build deb_root "dist/simple-launcher_${VER}_amd64.deb"
+
+          # 3. Linux .rpm (Fedora / RHEL / openSUSE)
+          mkdir -p "$HOME/rpmbuild"/{BUILD,RPMS,SOURCES,SPECS,SRPMS}
+          BIN_ABS="$(pwd)/target/release/SimpleLauncher"
+          DESK_ABS="$(pwd)/simple-launcher.desktop"
+          ICON_ABS="$(pwd)/assets/logo.png"
+
+          cat > "$HOME/rpmbuild/SPECS/simple-launcher.spec" <<EOF
+          %global debug_package %{nil}
+          %define _build_id_links none
+
+          Name:           simple-launcher
+          Version:        ${VER}
+          Release:        1
+          Summary:        Clean, fast Minecraft launcher with Modrinth support
+          License:        MIT
+          URL:            https://github.com/aCertainYoyo/Simple-Launcher
+          AutoReqProv:    no
+
+          %description
+          A clean, fast Minecraft launcher written in Rust with Modrinth browsing, modpack import/export, and 3D skin selector.
+
+          %install
+          mkdir -p %{buildroot}/usr/bin
+          mkdir -p %{buildroot}/usr/share/applications
+          mkdir -p %{buildroot}/usr/share/icons/hicolor/256x256/apps
+          install -m 755 "${BIN_ABS}" %{buildroot}/usr/bin/simple-launcher
+          install -m 644 "${DESK_ABS}" %{buildroot}/usr/share/applications/simple-launcher.desktop
+          install -m 644 "${ICON_ABS}" %{buildroot}/usr/share/icons/hicolor/256x256/apps/simple-launcher.png
+
+          %files
+          /usr/bin/simple-launcher
+          /usr/share/applications/simple-launcher.desktop
+          /usr/share/icons/hicolor/256x256/apps/simple-launcher.png
+          EOF
+
+          rpmbuild -bb --target x86_64 "$HOME/rpmbuild/SPECS/simple-launcher.spec"
+          cp "$HOME/rpmbuild/RPMS/x86_64/simple-launcher-${VER}-1.x86_64.rpm" \
+            "dist/simple-launcher-${VER}.x86_64.rpm"
+
+          # SHA-256 checksums for all Linux packages
+          (
+            cd dist
+            sha256sum SimpleLauncher-linux-x86_64.AppImage > SimpleLauncher-linux-x86_64.AppImage.sha256
+            sha256sum "simple-launcher_${VER}_amd64.deb" > "simple-launcher_${VER}_amd64.deb.sha256"
+            sha256sum "simple-launcher-${VER}.x86_64.rpm" > "simple-launcher-${VER}.x86_64.rpm.sha256"
+          )
+
+      - name: Upload Linux x64 artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: dist-linux-x64
+          path: dist/*
+
+  publish-release:
+    needs:
+      - build-windows-x64
+      - build-windows-arm64
+      - build-macos-arm64
+      - build-linux-x64
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download all platform artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release_assets
+          merge-multiple: true
 
       - name: Extract simplified changelog for release
-        if: startsWith(github.ref, 'refs/tags/v')
-        shell: pwsh
+        shell: bash
         run: |
-          $tag = "${{ github.ref_name }}"
-          $out = ""
-          if (Test-Path "CHANGELOG.md") {
-            $lines = Get-Content "CHANGELOG.md"
-            $capturing = $false
-            $buf = New-Object System.Collections.Generic.List[string]
-            foreach ($line in $lines) {
-              if ($line -match "^##\s+$([regex]::Escape($tag))\b") {
-                $capturing = $true
-                continue
-              }
-              if ($capturing -and $line -match "^##\s+") {
-                break
-              }
-              if ($capturing) {
-                $buf.Add($line)
-              }
-            }
-            $out = ($buf -join "`n").Trim()
-          }
-          if (-not $out) {
-            $out = "### What's New`n- Updated Simple Launcher to $tag."
-          }
-          $body = "$out`n`n---`n"
-          Set-Content -Path "release_notes.md" -Value $body -Encoding UTF8
+          TAG="${GITHUB_REF_NAME}"
+          OUT=""
+          if [ -f CHANGELOG.md ]; then
+            OUT=$(awk -v tag="$TAG" '
+              $0 ~ "^##[[:space:]]+" tag "([[:space:]]|$)" { cap=1; next }
+              cap && /^##[[:space:]]+/ { exit }
+              cap { print }
+            ' CHANGELOG.md)
+          fi
+          if [ -z "$(echo "$OUT" | tr -d '[:space:]')" ]; then
+            OUT="### What's New
+          - Updated Simple Launcher to ${TAG}."
+          fi
+          {
+            echo "$OUT"
+            echo ""
+            echo "---"
+            echo ""
+          } > release_notes.md
 
       - name: Publish GitHub Release
-        if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
           body_path: release_notes.md
           generate_release_notes: true
-          files: |
-            target/release/SimpleLauncher-Setup.exe
-            target/release/SimpleLauncher-Setup.exe.sha256
-            target/release/SimpleLauncher.exe
-            target/release/SimpleLauncher.exe.sha256
+          files: release_assets/*

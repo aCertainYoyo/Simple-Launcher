@@ -128,8 +128,97 @@ h1 {
 .hero-actions {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: 10px;
   margin-bottom: 14px;
+}
+
+/* Split OS Download Dropdown */
+.download-dropdown {
+  position: relative;
+  display: inline-flex;
+}
+
+.download-split {
+  display: inline-flex;
+  align-items: stretch;
+  border-radius: var(--radius);
+  overflow: hidden;
+  border: 1px solid var(--green-hover);
+  background: var(--green);
+}
+
+.download-split .btn {
+  border: none;
+  border-radius: 0;
+}
+
+.download-main {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 14px 0 16px;
+}
+
+.download-caret {
+  padding: 0 11px;
+  border-left: 1px solid rgba(255, 255, 255, 0.22) !important;
+  cursor: pointer;
+}
+
+.download-caret svg {
+  transition: transform 0.16s ease;
+}
+
+.download-dropdown.open .download-caret svg {
+  transform: rotate(180deg);
+}
+
+.dl-icon {
+  flex-shrink: 0;
+}
+
+.download-menu {
+  position: absolute;
+  top: calc(100% + 8px);
+  left: 0;
+  min-width: 100%;
+  width: 248px;
+  background: #1b1f27;
+  border: 1px solid #303644;
+  border-radius: 10px;
+  padding: 6px;
+  box-shadow: 0 18px 44px rgba(0, 0, 0, 0.55);
+  display: none;
+  flex-direction: column;
+  gap: 2px;
+  z-index: 50;
+}
+
+.download-dropdown.open .download-menu {
+  display: flex;
+}
+
+.download-item {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 9px 14px;
+  border-radius: 7px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text);
+  transition: background 0.12s ease, color 0.12s ease;
+}
+
+.download-item:hover {
+  background: var(--elevated);
+  color: #fff;
+}
+
+.download-item.active {
+  background: rgba(46, 160, 67, 0.18);
+  color: var(--green-hover);
 }
 
 .btn {

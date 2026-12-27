@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Simple Launcher — Minecraft Launcher</title>
-  <meta name="description" content="A fast, lightweight Minecraft launcher written in Rust with Modrinth browsing, CurseForge zip and .mrpack import, custom icons, and auto-updates." />
+  <meta name="description" content="A fast, lightweight Minecraft launcher written in Rust for Windows, macOS, and Linux with Modrinth browsing, modpack import and export, 3D skin selector, and auto-updates." />
   <link rel="icon" type="image/svg+xml" href="assets/logo.svg" />
   <link rel="icon" type="image/png" href="assets/logo.png" />
   <link rel="stylesheet" href="style.css" />
@@ -31,18 +31,40 @@
         <div class="hero-copy">
           <div class="version-pill">
             <span class="dot"></span>
-            <span id="latest-version">v1.2.1</span>
+            <span id="latest-version">v1.2.2</span>
             <span class="sep">·</span>
-            <span>Windows 64-bit</span>
+            <span>Windows · macOS · Linux</span>
           </div>
           <h1>A clean, fast Minecraft launcher.</h1>
           <p class="lead">
-            Manage isolated Vanilla, Fabric, Forge, and NeoForge instances, browse Modrinth mods and modpacks, import CurseForge .zip and .mrpack archives, customize pack icons, and stay updated automatically.
+            Manage isolated Vanilla, Fabric, Forge, and NeoForge instances, browse Modrinth mods without ads, import and export .mrpack and CurseForge .zip modpacks, and customize your 3D skin.
           </p>
           <div class="hero-actions" id="download">
-            <a id="download-setup" class="btn btn-primary" href="https://github.com/aCertainYoyo/Simple-Launcher/releases/latest">
-              Download Installer
-            </a>
+            <div class="download-dropdown" id="download-dropdown">
+              <div class="download-split">
+                <a id="download-primary" class="btn btn-primary download-main" href="https://github.com/aCertainYoyo/Simple-Launcher/releases/latest">
+                  <svg class="dl-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+                    <polyline points="7 10 12 15 17 10"/>
+                    <line x1="12" y1="15" x2="12" y2="3"/>
+                  </svg>
+                  <span id="download-primary-label">Download for Windows (x64)</span>
+                </a>
+                <button type="button" id="download-toggle" class="btn btn-primary download-caret" aria-haspopup="true" aria-expanded="false" aria-label="Show all download options">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <polyline points="6 9 12 15 18 9"/>
+                  </svg>
+                </button>
+              </div>
+              <div class="download-menu" id="download-menu" role="menu" aria-label="Download platforms">
+                <a role="menuitem" class="download-item" data-platform="win-x64" href="https://github.com/aCertainYoyo/Simple-Launcher/releases/latest">Windows x64</a>
+                <a role="menuitem" class="download-item" data-platform="win-arm64" href="https://github.com/aCertainYoyo/Simple-Launcher/releases/latest">Windows ARM64</a>
+                <a role="menuitem" class="download-item" data-platform="macos-arm64" href="https://github.com/aCertainYoyo/Simple-Launcher/releases/latest">macOS Apple Silicon</a>
+                <a role="menuitem" class="download-item" data-platform="linux-appimage" href="https://github.com/aCertainYoyo/Simple-Launcher/releases/latest">Linux AppImage</a>
+                <a role="menuitem" class="download-item" data-platform="linux-deb" href="https://github.com/aCertainYoyo/Simple-Launcher/releases/latest">Linux .deb</a>
+                <a role="menuitem" class="download-item" data-platform="linux-rpm" href="https://github.com/aCertainYoyo/Simple-Launcher/releases/latest">Linux .rpm</a>
+              </div>
+            </div>
             <a id="download-portable" class="btn btn-secondary" href="https://github.com/aCertainYoyo/Simple-Launcher/releases/latest">
               Portable .exe
             </a>
@@ -71,7 +93,7 @@
                 <img src="assets/logo.svg" alt="" width="24" height="24" />
                 <div>
                   <strong>Simple Launcher</strong>
-                  <small>v1.2.1</small>
+                  <small>v1.2.2</small>
                 </div>
               </div>
               <div class="mock-nav">
@@ -86,7 +108,7 @@
                 <div class="mock-avatar">P</div>
                 <div>
                   <div>Player</div>
-                  <small>Microsoft</small>
+                  <small>Minecraft account</small>
                 </div>
               </div>
             </aside>
@@ -107,8 +129,7 @@
                   <div class="mock-card-meta">18 mods · 12h 40m played</div>
                   <div class="mock-card-actions">
                     <span class="mock-btn-green">Play</span>
-                    <span class="mock-btn">Edit</span>
-                    <span class="mock-btn">Mods</span>
+                    <span class="mock-btn">Open</span>
                   </div>
                 </div>
                 <div class="mock-card">
@@ -122,8 +143,7 @@
                   <div class="mock-card-meta">42 mods · 6h 15m played</div>
                   <div class="mock-card-actions">
                     <span class="mock-btn-green">Play</span>
-                    <span class="mock-btn">Edit</span>
-                    <span class="mock-btn">Mods</span>
+                    <span class="mock-btn">Open</span>
                   </div>
                 </div>
                 <div class="mock-card">
@@ -137,8 +157,7 @@
                   <div class="mock-card-meta">0 mods · 3h 05m played</div>
                   <div class="mock-card-actions">
                     <span class="mock-btn-green">Play</span>
-                    <span class="mock-btn">Edit</span>
-                    <span class="mock-btn">Folder</span>
+                    <span class="mock-btn">Open</span>
                   </div>
                 </div>
               </div>
@@ -153,15 +172,15 @@
         <h2>Everything you need, nothing you don't</h2>
         <div class="feature-grid">
           <div class="feature-card">
-            <h3>Native & Lightweight</h3>
-            <p>Compiled directly to native Windows code in Rust. Starts instantly, uses minimal memory, and stays out of your way while you play.</p>
+            <h3>Native &amp; Cross-Platform</h3>
+            <p>Compiled directly to native code in Rust for Windows (x64 &amp; ARM64), macOS Apple Silicon, and Linux (AppImage, .deb, .rpm).</p>
           </div>
           <div class="feature-card">
             <h3>All Major Loaders</h3>
             <p>Install and launch Vanilla, Fabric, Forge, and NeoForge in separate folders so mods, configs, and worlds never conflict.</p>
           </div>
           <div class="feature-card">
-            <h3>Modrinth + Pack Import & Export</h3>
+            <h3>Modrinth + Pack Import &amp; Export</h3>
             <p>Browse Modrinth mods, resource packs, data packs, shaders, and modpacks right inside each instance with zero ads, plus import and export both Modrinth .mrpack and CurseForge .zip packs.</p>
           </div>
           <div class="feature-card">
@@ -169,12 +188,12 @@
             <p>Automatically fetches the exact official Mojang Java runtime (Java 8, 17, or 21) required by each Minecraft version.</p>
           </div>
           <div class="feature-card">
-            <h3>3D Skin Selector, Editor & Stealer</h3>
+            <h3>3D Skin Selector, Editor &amp; Stealer</h3>
             <p>Rotate your skin in 3D, upload or paint pixels, steal any player's skin by username, apply straight to Minecraft, and switch saved skins anytime.</p>
           </div>
           <div class="feature-card">
             <h3>Built-in Auto Updates</h3>
-            <p>Checks GitHub Releases on startup and updates in place with one click whenever a new release ships.</p>
+            <p>Checks GitHub Releases on startup and keeps your launcher up to date with one click whenever a new release ships.</p>
           </div>
         </div>
       </div>
@@ -188,7 +207,7 @@
             <a class="link" href="https://github.com/aCertainYoyo/Simple-Launcher/releases" target="_blank" rel="noopener">All releases →</a>
           </div>
           <div id="release-notes" class="release-notes">
-            <p>Download <strong>SimpleLauncher-Setup.exe</strong> to install Simple Launcher to your Start Menu and Desktop, or grab the standalone <strong>SimpleLauncher.exe</strong> to run anywhere.</p>
+            <p>Choose your platform from the download menu above, or view all builds and SHA-256 checksums on GitHub Releases.</p>
           </div>
         </div>
       </div>

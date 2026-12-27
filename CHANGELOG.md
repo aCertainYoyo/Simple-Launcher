@@ -1,5 +1,12 @@
 # Changelog
 
+## v1.2.2
+
+### What's New
+- **Cross-Platform Builds & Downloads**: Simple Launcher now builds and ships natively for **Windows x64**, **Windows ARM64**, **macOS Apple Silicon (`.dmg`)**, **Linux AppImage**, **Linux `.deb`**, and **Linux `.rpm`** with SHA-256 checksums for every package.
+- **Website Platform Dropdown**: Added an OS-detecting download dropdown menu on the Simple Launcher website to quickly choose between Windows x64, Windows ARM64, macOS Apple Silicon, Linux AppImage, Linux `.deb`, and Linux `.rpm`.
+- **macOS & Linux Launcher Improvements**: Added automatic executable permissions and symlink handling for Mojang Java runtimes on macOS/Linux, `-XstartOnFirstThread` on macOS, cross-platform Microsoft popout login, and architecture-aware update checks.
+
 ## v1.2.1
 
 ### What's New

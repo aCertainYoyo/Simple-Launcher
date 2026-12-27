@@ -2478,7 +2478,10 @@ impl SimpleLauncherApp {
                     self.progress.active = false;
                     match res {
                         Ok(()) => {
+                            #[cfg(target_os = "windows")]
                             std::process::exit(0);
+                            #[cfg(not(target_os = "windows"))]
+                            self.push_toast("Opened update download in your browser.", false);
                         }
                         Err(e) => {
                             self.push_toast(format!("Update failed: {}", e), true);

@@ -297,6 +297,11 @@ where
         jvm_args.push(vars.get("classpath").cloned().unwrap_or_default());
     }
 
+    #[cfg(target_os = "macos")]
+    if !jvm_args.iter().any(|a| a == "-XstartOnFirstThread") {
+        jvm_args.insert(0, "-XstartOnFirstThread".to_string());
+    }
+
     // Game args
     let mut game_args = Vec::new();
     if let Some(ref arguments) = merged.arguments {

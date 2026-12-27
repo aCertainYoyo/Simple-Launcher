@@ -133,8 +133,13 @@ impl eframe::App for SetupApp {
                                 .strong()
                                 .color(Color32::WHITE),
                         );
+                        let arch_lbl = if cfg!(target_arch = "aarch64") {
+                            "Windows ARM64"
+                        } else {
+                            "Windows x64"
+                        };
                         ui.label(
-                            egui::RichText::new(format!("Version {}  ·  Windows 64-bit", APP_VERSION))
+                            egui::RichText::new(format!("Version {}  ·  {}", APP_VERSION, arch_lbl))
                                 .size(12.0)
                                 .color(Color32::from_rgb(139, 148, 158)),
                         );

@@ -596,7 +596,7 @@ fn extract_native_jar(jar_path: &Path, out_dir: &Path, excludes: &[String]) -> R
     Ok(())
 }
 
-/// Scans standard Windows locations + managed runtimes for installed Java executables.
+/// Scans standard OS locations + managed runtimes for installed Java executables.
 pub fn detect_java_installations(storage: &Storage) -> Vec<(String, PathBuf)> {
     let mut found = Vec::new();
     let mut seen = std::collections::HashSet::new();
@@ -607,22 +607,40 @@ pub fn detect_java_installations(storage: &Storage) -> Vec<(String, PathBuf)> {
         }
     };
 
+    let java_bin = if cfg!(target_os = "windows") {
+        "javaw.exe"
+    } else {
+        "java"
+    };
+
     // 1. Launcher-managed Mojang runtimes
     if let Ok(rd) = fs::read_dir(storage.runtimes_dir()) {
         for entry in rd.filter_map(|e| e.ok()) {
             let name = entry.file_name().to_string_lossy().to_string();
-            let exe = entry.path().join("bin").join("javaw.exe");
-            push_if_valid(format!("Managed ({})", name), exe);
+            let direct = entry.path().join("bin").join(java_bin);
+            if direct.is_file() {
+                push_if_valid(format!("Managed ({})", name), direct);
+            } else {
+                let mac_bundle = entry
+                    .path()
+                    .join("jre.bundle")
+                    .join("Contents")
+                    .join("Home")
+                    .join("bin")
+                    .join(java_bin);
+                push_if_valid(format!("Managed ({})", name), mac_bundle);
+            }
         }
     }
 
     // 2. JAVA_HOME
     if let Ok(jh) = std::env::var("JAVA_HOME") {
-        let exe = PathBuf::from(&jh).join("bin").join("javaw.exe");
+        let exe = PathBuf::from(&jh).join("bin").join(java_bin);
         push_if_valid("JAVA_HOME".to_string(), exe);
     }
 
-    // 3. Standard Program Files Java roots
+    // 3. Standard OS Java roots
+    #[cfg(target_os = "windows")]
     for root in [
         r"C:\Program Files\Java",
         r"C:\Program Files\Eclipse Adoptium",
@@ -637,6 +655,30 @@ pub fn detect_java_installations(storage: &Storage) -> Vec<(String, PathBuf)> {
                 push_if_valid(label, exe);
             }
         }
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        if let Ok(rd) = fs::read_dir("/Library/Java/JavaVirtualMachines") {
+            for entry in rd.filter_map(|e| e.ok()) {
+                let exe = entry.path().join("Contents/Home/bin/java");
+                let label = entry.file_name().to_string_lossy().to_string();
+                push_if_valid(label, exe);
+            }
+        }
+        push_if_valid("System Java".to_string(), PathBuf::from("/usr/bin/java"));
+    }
+
+    #[cfg(target_os = "linux")]
+    {
+        if let Ok(rd) = fs::read_dir("/usr/lib/jvm") {
+            for entry in rd.filter_map(|e| e.ok()) {
+                let exe = entry.path().join("bin/java");
+                let label = entry.file_name().to_string_lossy().to_string();
+                push_if_valid(label, exe);
+            }
+        }
+        push_if_valid("System Java".to_string(), PathBuf::from("/usr/bin/java"));
     }
 
     found
@@ -660,6 +702,8 @@ enum JavaRuntimeFileNode {
     #[serde(rename = "file")]
     File {
         downloads: JavaRuntimeFileDownloads,
+        #[serde(default)]
+        executable: bool,
     },
     #[serde(rename = "link")]
     Link {
@@ -696,11 +740,22 @@ where
     } else {
         "java"
     };
-    let exe_path = runtime_root.join("bin").join(exe_name);
+    let direct_exe = runtime_root.join("bin").join(exe_name);
+    let mac_bundle_exe = runtime_root
+        .join("jre.bundle")
+        .join("Contents")
+        .join("Home")
+        .join("bin")
+        .join(exe_name);
     let stamp = runtime_root.join(".complete");
 
-    if exe_path.is_file() && stamp.is_file() {
-        return Ok(exe_path);
+    if stamp.is_file() {
+        if direct_exe.is_file() {
+            return Ok(direct_exe);
+        }
+        if mac_bundle_exe.is_file() {
+            return Ok(mac_bundle_exe);
+        }
     }
 
     let on_progress = Arc::new(on_progress);
@@ -750,16 +805,22 @@ where
         .await?;
 
     let mut file_downloads = Vec::new();
+    let mut symlinks: Vec<(String, PathBuf)> = Vec::new();
     for (rel_path, node) in files_manifest.files {
         let dest = runtime_root.join(&rel_path);
         match node {
             JavaRuntimeFileNode::Directory {} => {
                 fs::create_dir_all(&dest)?;
             }
-            JavaRuntimeFileNode::File { downloads } => {
-                file_downloads.push((downloads.raw.url, dest, downloads.raw.sha1));
+            JavaRuntimeFileNode::File {
+                downloads,
+                executable,
+            } => {
+                file_downloads.push((downloads.raw.url, dest, downloads.raw.sha1, executable));
             }
-            JavaRuntimeFileNode::Link { .. } => {}
+            JavaRuntimeFileNode::Link { target } => {
+                symlinks.push((target, dest));
+            }
         }
     }
 
@@ -770,7 +831,7 @@ where
     let comp_name = component.to_string();
 
     let results: Vec<Result<()>> = stream::iter(file_downloads)
-        .map(move |(url, dest, sha1)| {
+        .map(move |(url, dest, sha1, executable)| {
             let client = client_ref.clone();
             let done = done.clone();
             let prog = prog_ref.clone();
@@ -781,6 +842,13 @@ where
                     .map(HashCheck::Sha1)
                     .unwrap_or(HashCheck::None);
                 download_file(&client, &url, &dest, check).await?;
+                #[cfg(unix)]
+                if executable {
+                    use std::os::unix::fs::PermissionsExt;
+                    let _ = fs::set_permissions(&dest, fs::Permissions::from_mode(0o755));
+                }
+                #[cfg(not(unix))]
+                let _ = executable;
                 let c = done.fetch_add(1, Ordering::Relaxed) + 1;
                 if c % 8 == 0 || c == total {
                     prog(
@@ -799,15 +867,37 @@ where
         r?;
     }
 
-    fs::write(&stamp, "ok")?;
-    if !exe_path.is_file() {
+    #[cfg(unix)]
+    for (target, dest) in symlinks {
+        if let Some(parent) = dest.parent() {
+            let _ = fs::create_dir_all(parent);
+        }
+        let _ = fs::remove_file(&dest);
+        let _ = std::os::unix::fs::symlink(target, &dest);
+    }
+    #[cfg(not(unix))]
+    let _ = symlinks;
+
+    let resolved_exe = if direct_exe.is_file() {
+        direct_exe
+    } else if mac_bundle_exe.is_file() {
+        mac_bundle_exe
+    } else {
         return Err(anyhow!(
             "Java runtime downloaded, but {} was not found",
-            exe_path.display()
+            direct_exe.display()
         ));
+    };
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = fs::set_permissions(&resolved_exe, fs::Permissions::from_mode(0o755));
     }
+
+    fs::write(&stamp, "ok")?;
     on_progress("Java runtime ready!", 1.0);
-    Ok(exe_path)
+    Ok(resolved_exe)
 }
 
 #[cfg(test)]

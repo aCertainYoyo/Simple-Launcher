@@ -1,6 +1,6 @@
 # Simple Launcher
 
-A clean, fast Minecraft launcher written in Rust for Windows.
+A clean, fast Minecraft launcher written in Rust for Windows, macOS, and Linux.
 
 **Website:** https://acertainyoyo.github.io/Simple-Launcher/
 
@@ -16,7 +16,14 @@ A clean, fast Minecraft launcher written in Rust for Windows.
 
 ## Download
 
-Grab the latest **`SimpleLauncher-Setup.exe`** (installer with Start Menu & Desktop shortcuts) or standalone **`SimpleLauncher.exe`** from [Releases](https://github.com/aCertainYoyo/Simple-Launcher/releases).
+Download directly from the [website](https://acertainyoyo.github.io/Simple-Launcher/) or [Releases](https://github.com/aCertainYoyo/Simple-Launcher/releases):
+
+- **Windows x64**: `SimpleLauncher-Setup.exe` (installer) or `SimpleLauncher.exe` (portable)
+- **Windows ARM64**: `SimpleLauncher-Setup-arm64.exe` (installer) or `SimpleLauncher-windows-arm64.exe` (portable)
+- **macOS Apple Silicon**: `SimpleLauncher-macos-arm64.dmg`
+- **Linux AppImage**: `SimpleLauncher-linux-x86_64.AppImage`
+- **Linux .deb (Debian / Ubuntu)**: `simple-launcher_<version>_amd64.deb`
+- **Linux .rpm (Fedora / RHEL / openSUSE)**: `simple-launcher-<version>.x86_64.rpm`
 
 ## Building from Source
 

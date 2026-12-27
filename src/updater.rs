@@ -1,10 +1,15 @@
+#[cfg(target_os = "windows")]
 use crate::api::{download_file, HashCheck};
 use anyhow::{anyhow, Context, Result};
 use reqwest::Client;
 use serde::Deserialize;
+#[cfg(target_os = "windows")]
 use sha2::Digest as _;
+#[cfg(target_os = "windows")]
 use std::fs;
+#[cfg(target_os = "windows")]
 use std::path::PathBuf;
+#[cfg(target_os = "windows")]
 use std::process::Command;
 
 pub const DEFAULT_GITHUB_REPO: &str = "aCertainYoyo/Simple-Launcher";
@@ -97,21 +102,10 @@ pub async fn check_for_update(client: &Client, repo: &str) -> Result<Option<Upda
         return Ok(None);
     }
 
-    // Prefer standalone SimpleLauncher.exe for seamless in-place swap; fall back to Setup installer
-    let portable_asset = release.assets.iter().find(|a| {
-        let l = a.name.to_ascii_lowercase();
-        l == "simplelauncher.exe" || (l.ends_with(".exe") && !l.contains("setup") && !l.contains("installer"))
-    });
-    let setup_asset = release.assets.iter().find(|a| {
-        let l = a.name.to_ascii_lowercase();
-        l.ends_with(".exe") && (l.contains("setup") || l.contains("installer"))
-    });
-
-    let (chosen, is_setup) = match (portable_asset, setup_asset) {
-        (Some(a), _) => (a, false),
-        (None, Some(a)) => (a, true),
-        (None, None) => return Ok(None),
-    };
+    // Select the right release asset for the current OS + CPU architecture
+    let (chosen, is_setup) = select_platform_asset(&release.assets).ok_or_else(|| {
+        anyhow!("No compatible download asset found in release {}", release.tag_name)
+    })?;
 
     let sha256_name = format!("{}.sha256", chosen.name.to_ascii_lowercase());
     let sha256_url = release
@@ -143,8 +137,8 @@ pub async fn check_for_update(client: &Client, repo: &str) -> Result<Option<Upda
     }))
 }
 
-/// Downloads the release asset (with optional SHA-256 verification) and launches the atomic self-updater.
-/// Caller should exit the current process right after this returns `Ok(())`.
+/// Downloads the release asset (with optional SHA-256 verification) and launches the atomic self-updater
+/// on Windows, or opens the release download directly on macOS/Linux.
 pub async fn download_and_stage_update<F>(
     client: &Client,
     update: &UpdateInfo,
@@ -153,55 +147,129 @@ pub async fn download_and_stage_update<F>(
 where
     F: Fn(&str, f32),
 {
-    let expected_sha256 = if let Some(ref sum_url) = update.sha256_url {
-        on_progress("Fetching release checksum...", 0.08);
-        let text = client
-            .get(sum_url)
-            .send()
-            .await?
-            .error_for_status()?
-            .text()
-            .await?;
-        text.split_whitespace().next().map(String::from)
-    } else {
-        None
-    };
-
-    if update.is_setup_installer {
-        let dest = std::env::temp_dir().join(&update.asset_name);
-        on_progress(&format!("Downloading {}...", update.asset_name), 0.25);
-        download_file(client, &update.download_url, &dest, HashCheck::None).await?;
-        if let Some(ref exp) = expected_sha256 {
-            verify_sha256(&dest, exp)?;
-        }
-        on_progress("Launching installer...", 0.95);
-        Command::new(&dest)
-            .args(["--silent", "--launch"])
-            .spawn()
-            .context("Failed to launch update installer")?;
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = client;
+        on_progress(&format!("Opening {} download...", update.asset_name), 0.9);
+        open::that(&update.download_url)
+            .or_else(|_| open::that(&update.html_url))
+            .context("Failed opening update download")?;
         return Ok(());
     }
 
-    // In-place binary replacement
-    let current_exe = std::env::current_exe().context("Could not determine current exe path")?;
-    let exe_dir = current_exe
-        .parent()
-        .ok_or_else(|| anyhow!("Invalid executable directory"))?;
-    let staged_exe = exe_dir.join("SimpleLauncher.exe.new");
+    #[cfg(target_os = "windows")]
+    {
+        let expected_sha256 = if let Some(ref sum_url) = update.sha256_url {
+            on_progress("Fetching release checksum...", 0.08);
+            let text = client
+                .get(sum_url)
+                .send()
+                .await?
+                .error_for_status()?
+                .text()
+                .await?;
+            text.split_whitespace().next().map(String::from)
+        } else {
+            None
+        };
 
-    on_progress(&format!("Downloading {}...", update.asset_name), 0.25);
-    download_file(client, &update.download_url, &staged_exe, HashCheck::None).await?;
+        if update.is_setup_installer {
+            let dest = std::env::temp_dir().join(&update.asset_name);
+            on_progress(&format!("Downloading {}...", update.asset_name), 0.25);
+            download_file(client, &update.download_url, &dest, HashCheck::None).await?;
+            if let Some(ref exp) = expected_sha256 {
+                verify_sha256(&dest, exp)?;
+            }
+            on_progress("Launching installer...", 0.95);
+            Command::new(&dest)
+                .args(["--silent", "--launch"])
+                .spawn()
+                .context("Failed to launch update installer")?;
+            return Ok(());
+        }
 
-    if let Some(ref exp) = expected_sha256 {
-        on_progress("Verifying SHA-256 checksum...", 0.85);
-        verify_sha256(&staged_exe, exp)?;
+        // In-place binary replacement
+        let current_exe = std::env::current_exe().context("Could not determine current exe path")?;
+        let exe_dir = current_exe
+            .parent()
+            .ok_or_else(|| anyhow!("Invalid executable directory"))?;
+        let staged_exe = exe_dir.join("SimpleLauncher.exe.new");
+
+        on_progress(&format!("Downloading {}...", update.asset_name), 0.25);
+        download_file(client, &update.download_url, &staged_exe, HashCheck::None).await?;
+
+        if let Some(ref exp) = expected_sha256 {
+            on_progress("Verifying SHA-256 checksum...", 0.85);
+            verify_sha256(&staged_exe, exp)?;
+        }
+
+        on_progress("Applying update and restarting...", 0.95);
+        spawn_windows_self_replace(&current_exe, &staged_exe, &update.version)?;
+        Ok(())
     }
-
-    on_progress("Applying update and restarting...", 0.95);
-    spawn_windows_self_replace(&current_exe, &staged_exe, &update.version)?;
-    Ok(())
 }
 
+fn select_platform_asset(assets: &[GitHubAsset]) -> Option<(&GitHubAsset, bool)> {
+    #[cfg(all(target_os = "windows", target_arch = "aarch64"))]
+    {
+        let portable = assets.iter().find(|a| {
+            let l = a.name.to_ascii_lowercase();
+            l.ends_with(".exe") && l.contains("arm64") && !l.contains("setup") && !l.contains("installer")
+        });
+        let setup = assets.iter().find(|a| {
+            let l = a.name.to_ascii_lowercase();
+            l.ends_with(".exe") && l.contains("arm64") && (l.contains("setup") || l.contains("installer"))
+        });
+        return match (portable, setup) {
+            (Some(a), _) => Some((a, false)),
+            (None, Some(a)) => Some((a, true)),
+            (None, None) => None,
+        };
+    }
+
+    #[cfg(all(target_os = "windows", not(target_arch = "aarch64")))]
+    {
+        let portable = assets.iter().find(|a| {
+            let l = a.name.to_ascii_lowercase();
+            l == "simplelauncher.exe"
+                || (l.ends_with(".exe")
+                    && !l.contains("arm64")
+                    && !l.contains("setup")
+                    && !l.contains("installer"))
+        });
+        let setup = assets.iter().find(|a| {
+            let l = a.name.to_ascii_lowercase();
+            l.ends_with(".exe")
+                && !l.contains("arm64")
+                && (l.contains("setup") || l.contains("installer"))
+        });
+        return match (portable, setup) {
+            (Some(a), _) => Some((a, false)),
+            (None, Some(a)) => Some((a, true)),
+            (None, None) => None,
+        };
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        return assets
+            .iter()
+            .find(|a| a.name.to_ascii_lowercase().ends_with(".dmg"))
+            .map(|a| (a, false));
+    }
+
+    #[cfg(target_os = "linux")]
+    {
+        return assets
+            .iter()
+            .find(|a| a.name.to_ascii_lowercase().ends_with(".appimage"))
+            .or_else(|| assets.iter().find(|a| a.name.to_ascii_lowercase().ends_with(".deb")))
+            .or_else(|| assets.iter().find(|a| a.name.to_ascii_lowercase().ends_with(".rpm")))
+            .map(|a| (a, false));
+    }
+}
+
+#[cfg(target_os = "windows")]
 fn verify_sha256(path: &PathBuf, expected: &str) -> Result<()> {
     let bytes = fs::read(path)?;
     let mut hasher = sha2::Sha256::new();
@@ -218,6 +286,7 @@ fn verify_sha256(path: &PathBuf, expected: &str) -> Result<()> {
     Ok(())
 }
 
+#[cfg(target_os = "windows")]
 fn spawn_windows_self_replace(
     current_exe: &PathBuf,
     staged_exe: &PathBuf,

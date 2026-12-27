@@ -1,6 +1,6 @@
 [package]
 name = "simple-launcher"
-version = "1.2.1"
+version = "1.2.2"
 edition = "2021"
 description = "Simple Launcher — A fast, clean Minecraft launcher with Modrinth search, skin editor & stealer, modpack import, and popout Microsoft sign-in"
 license = "MIT"

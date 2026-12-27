@@ -261,29 +261,58 @@ pub async fn login_with_popout_window(
 
 fn open_auth_popout_window(url: &str) -> Result<()> {
     let app_arg = format!("--app={}", url);
-    let edge_paths = [
-        r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
-        r"C:\Program Files\Microsoft\Edge\Application\msedge.exe",
-    ];
-    for p in edge_paths {
-        if Path::new(p).is_file() {
-            if Command::new(p)
-                .args([&app_arg, "--new-window", "--window-size=620,740"])
-                .spawn()
-                .is_ok()
+
+    #[cfg(target_os = "windows")]
+    {
+        let candidates = [
+            r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
+            r"C:\Program Files\Microsoft\Edge\Application\msedge.exe",
+            r"C:\Program Files\Google\Chrome\Application\chrome.exe",
+            r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
+        ];
+        for p in candidates {
+            if Path::new(p).is_file()
+                && Command::new(p)
+                    .args([&app_arg, "--new-window", "--window-size=620,740"])
+                    .spawn()
+                    .is_ok()
             {
                 return Ok(());
             }
         }
     }
 
-    let chrome_paths = [
-        r"C:\Program Files\Google\Chrome\Application\chrome.exe",
-        r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
-    ];
-    for p in chrome_paths {
-        if Path::new(p).is_file() {
-            if Command::new(p)
+    #[cfg(target_os = "macos")]
+    {
+        let candidates = [
+            "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+            "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
+            "/Applications/Brave Browser.app/Contents/MacOS/Brave Browser",
+            "/Applications/Chromium.app/Contents/MacOS/Chromium",
+        ];
+        for p in candidates {
+            if Path::new(p).is_file()
+                && Command::new(p)
+                    .args([&app_arg, "--new-window", "--window-size=620,740"])
+                    .spawn()
+                    .is_ok()
+            {
+                return Ok(());
+            }
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    {
+        let _ = Path::new("");
+        for bin in [
+            "google-chrome",
+            "chromium",
+            "chromium-browser",
+            "microsoft-edge",
+            "brave-browser",
+        ] {
+            if Command::new(bin)
                 .args([&app_arg, "--new-window", "--window-size=620,740"])
                 .spawn()
                 .is_ok()
