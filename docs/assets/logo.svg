@@ -1,0 +1,54 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#22262f"/>
+      <stop offset="100%" stop-color="#14171d"/>
+    </linearGradient>
+    <linearGradient id="topGrass" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#58d66b"/>
+      <stop offset="100%" stop-color="#2ea043"/>
+    </linearGradient>
+    <linearGradient id="leftDirt" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#966844"/>
+      <stop offset="100%" stop-color="#7c5233"/>
+    </linearGradient>
+    <linearGradient id="rightDirt" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#6e492e"/>
+      <stop offset="100%" stop-color="#563721"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Rounded dark app tile -->
+  <rect x="12" y="12" width="232" height="232" rx="48" fill="url(#bg)" stroke="#303642" stroke-width="6"/>
+
+  <!-- Subtle drop shadow beneath cube -->
+  <ellipse cx="128" cy="206" rx="56" ry="12" fill="#000000" opacity="0.35"/>
+
+  <!-- Isometric Minecraft-inspired grass block -->
+  <!-- Left dirt face -->
+  <polygon points="52,92 128,136 128,204 52,160" fill="url(#leftDirt)"/>
+  <!-- Right dirt face -->
+  <polygon points="204,92 128,136 128,204 204,160" fill="url(#rightDirt)"/>
+
+  <!-- Pixelated dirt speckle accents (left) -->
+  <polygon points="68,134 84,143 84,157 68,148" fill="#6d472c" opacity="0.55"/>
+  <polygon points="98,158 114,167 114,181 98,172" fill="#a87954" opacity="0.4"/>
+  <!-- Pixelated dirt speckle accents (right) -->
+  <polygon points="154,148 170,139 170,153 154,162" fill="#4b301c" opacity="0.6"/>
+  <polygon points="176,128 190,120 190,134 176,142" fill="#825738" opacity="0.35"/>
+
+  <!-- Left grass overhang (stepped pixel edge) -->
+  <polygon points="52,92 128,136 128,158 109,147 109,155 90,144 90,136 71,125 71,133 52,122" fill="#2ea043"/>
+  <!-- Right grass overhang (stepped pixel edge) -->
+  <polygon points="204,92 128,136 128,158 147,147 147,139 166,128 166,136 185,125 185,117 204,106" fill="#238636"/>
+
+  <!-- Top grass diamond face -->
+  <polygon points="128,48 204,92 128,136 52,92" fill="url(#topGrass)"/>
+  <!-- Subtle pixel grass variation on top -->
+  <polygon points="128,66 152,80 128,94 104,80" fill="#6ee77f" opacity="0.28"/>
+  <polygon points="154,82 174,94 154,106 134,94" fill="#1f7a32" opacity="0.22"/>
+
+  <!-- Crisp edge highlight on top ridges -->
+  <polyline points="52,92 128,48 204,92" fill="none" stroke="#86efac" stroke-width="2.5" stroke-linejoin="round" opacity="0.6"/>
+  <polyline points="52,92 128,136 204,92" fill="none" stroke="#bbf7d0" stroke-width="2" stroke-linejoin="round" opacity="0.35"/>
+</svg>

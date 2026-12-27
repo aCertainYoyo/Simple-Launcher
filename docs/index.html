@@ -1,0 +1,209 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Simple Launcher — Minecraft Launcher</title>
+  <meta name="description" content="A fast, lightweight Minecraft launcher written in Rust with Modrinth, CurseForge, Fabric, Forge, and NeoForge support." />
+  <link rel="icon" type="image/svg+xml" href="assets/logo.svg" />
+  <link rel="icon" type="image/png" href="assets/logo.png" />
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="container topbar-inner">
+      <a class="brand" href="#">
+        <img src="assets/logo.svg" alt="Simple Launcher logo" width="30" height="30" />
+        <span>Simple Launcher</span>
+      </a>
+      <nav class="nav">
+        <a href="#features">Features</a>
+        <a href="#download">Download</a>
+        <a href="https://github.com/aCertainYoyo/Simple-Launcher/releases" target="_blank" rel="noopener">Releases</a>
+        <a href="https://github.com/aCertainYoyo/Simple-Launcher" target="_blank" rel="noopener">GitHub</a>
+      </nav>
+    </div>
+  </header>
+
+  <main>
+    <section class="hero">
+      <div class="container hero-grid">
+        <div class="hero-copy">
+          <div class="version-pill">
+            <span class="dot"></span>
+            <span id="latest-version">v1.0.0</span>
+            <span class="sep">·</span>
+            <span>Windows 64-bit</span>
+          </div>
+          <h1>A clean, fast Minecraft launcher.</h1>
+          <p class="lead">
+            Manage isolated Vanilla, Fabric, Forge, and NeoForge instances, search Modrinth and CurseForge side by side, and stay updated automatically — all in one small native Rust app.
+          </p>
+          <div class="hero-actions" id="download">
+            <a id="download-setup" class="btn btn-primary" href="https://github.com/aCertainYoyo/Simple-Launcher/releases/latest">
+              Download Installer
+            </a>
+            <a id="download-portable" class="btn btn-secondary" href="https://github.com/aCertainYoyo/Simple-Launcher/releases/latest">
+              Portable .exe
+            </a>
+            <a class="btn btn-ghost" href="https://github.com/aCertainYoyo/Simple-Launcher" target="_blank" rel="noopener">
+              Source Code
+            </a>
+          </div>
+          <p class="subnote" id="release-meta">
+            Open source under the MIT License · Auto-updates built in · No Java setup required
+          </p>
+        </div>
+
+        <div class="preview-window" aria-label="Simple Launcher interface preview">
+          <div class="window-chrome">
+            <div class="chrome-title">
+              <img src="assets/logo.svg" alt="" width="16" height="16" />
+              <span>Simple Launcher</span>
+            </div>
+            <div class="chrome-dots">
+              <span></span><span></span><span></span>
+            </div>
+          </div>
+          <div class="window-body">
+            <aside class="mock-sidebar">
+              <div class="mock-brand">
+                <img src="assets/logo.svg" alt="" width="24" height="24" />
+                <div>
+                  <strong>Simple Launcher</strong>
+                  <small>v1.0.0</small>
+                </div>
+              </div>
+              <div class="mock-nav">
+                <div class="mock-nav-item active">Instances</div>
+                <div class="mock-nav-item">Browse Mods</div>
+                <div class="mock-nav-item">Console</div>
+                <div class="mock-nav-item">Accounts</div>
+                <div class="mock-nav-item">Settings</div>
+              </div>
+              <div class="mock-account">
+                <div class="mock-avatar">P</div>
+                <div>
+                  <div>Player</div>
+                  <small>Microsoft</small>
+                </div>
+              </div>
+            </aside>
+            <div class="mock-main">
+              <div class="mock-toolbar">
+                <strong>Instances</strong>
+                <span class="mock-btn-green">+ New Instance</span>
+              </div>
+              <div class="mock-cards">
+                <div class="mock-card">
+                  <div class="mock-card-top">
+                    <div class="mock-icon green">F</div>
+                    <div>
+                      <div class="mock-card-title">Fabric 1.21.4</div>
+                      <div class="mock-card-sub"><span class="tag fabric">Fabric</span> 1.21.4</div>
+                    </div>
+                  </div>
+                  <div class="mock-card-meta">18 mods · 12h 40m played</div>
+                  <div class="mock-card-actions">
+                    <span class="mock-btn-green">Play</span>
+                    <span class="mock-btn">Edit</span>
+                    <span class="mock-btn">Mods</span>
+                  </div>
+                </div>
+                <div class="mock-card">
+                  <div class="mock-card-top">
+                    <div class="mock-icon orange">N</div>
+                    <div>
+                      <div class="mock-card-title">Create SMP</div>
+                      <div class="mock-card-sub"><span class="tag neoforge">NeoForge</span> 1.21.1</div>
+                    </div>
+                  </div>
+                  <div class="mock-card-meta">42 mods · 6h 15m played</div>
+                  <div class="mock-card-actions">
+                    <span class="mock-btn-green">Play</span>
+                    <span class="mock-btn">Edit</span>
+                    <span class="mock-btn">Mods</span>
+                  </div>
+                </div>
+                <div class="mock-card">
+                  <div class="mock-card-top">
+                    <div class="mock-icon blue">V</div>
+                    <div>
+                      <div class="mock-card-title">Vanilla Survival</div>
+                      <div class="mock-card-sub"><span class="tag vanilla">Vanilla</span> Latest</div>
+                    </div>
+                  </div>
+                  <div class="mock-card-meta">0 mods · 3h 05m played</div>
+                  <div class="mock-card-actions">
+                    <span class="mock-btn-green">Play</span>
+                    <span class="mock-btn">Edit</span>
+                    <span class="mock-btn">Folder</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="features" id="features">
+      <div class="container">
+        <h2>Everything you need, nothing you don't</h2>
+        <div class="feature-grid">
+          <div class="feature-card">
+            <h3>Native & Lightweight</h3>
+            <p>Compiled directly to native Windows code in Rust. Starts instantly, uses minimal memory, and stays out of your way while you play.</p>
+          </div>
+          <div class="feature-card">
+            <h3>All Major Loaders</h3>
+            <p>Install and launch Vanilla, Fabric, Forge, and NeoForge in separate folders so mods, configs, and worlds never conflict.</p>
+          </div>
+          <div class="feature-card">
+            <h3>Modrinth + CurseForge</h3>
+            <p>Browse mods, modpacks, resource packs, and shaders from both platforms in one tab with automatic dependency installation.</p>
+          </div>
+          <div class="feature-card">
+            <h3>Automatic Java Runtimes</h3>
+            <p>Automatically fetches the exact official Mojang Java runtime (Java 8, 17, or 21) required by each Minecraft version.</p>
+          </div>
+          <div class="feature-card">
+            <h3>Microsoft & Offline Accounts</h3>
+            <p>Sign in with a Microsoft account using device code flow, or switch to offline profiles anytime for local worlds and LAN play.</p>
+          </div>
+          <div class="feature-card">
+            <h3>Built-in Auto Updates</h3>
+            <p>Checks GitHub Releases on startup and updates in place with one click whenever a new release ships.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="changelog" id="changelog">
+      <div class="container">
+        <div class="changelog-card">
+          <div class="changelog-head">
+            <h2 id="release-title">Latest Release</h2>
+            <a class="link" href="https://github.com/aCertainYoyo/Simple-Launcher/releases" target="_blank" rel="noopener">All releases →</a>
+          </div>
+          <div id="release-notes" class="release-notes">
+            <p>Download <strong>SimpleLauncher-Setup.exe</strong> to install Simple Launcher to your Start Menu and Desktop, or grab the standalone <strong>SimpleLauncher.exe</strong> to run anywhere.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <div class="container footer-inner">
+      <span>Simple Launcher · MIT License</span>
+      <div class="footer-links">
+        <a href="https://github.com/aCertainYoyo/Simple-Launcher" target="_blank" rel="noopener">GitHub</a>
+        <a href="https://github.com/aCertainYoyo/Simple-Launcher/issues" target="_blank" rel="noopener">Report an Issue</a>
+      </div>
+    </div>
+  </footer>
+
+  <script src="script.js"></script>
+</body>
+</html>
