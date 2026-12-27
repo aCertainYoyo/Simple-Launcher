@@ -104,8 +104,9 @@ fn find_windows_rc_exe() -> Option<PathBuf> {
     let mut kit_roots = Vec::new();
     for env_key in ["ProgramFiles(x86)", "ProgramFiles"] {
         if let Some(pf) = env::var_os(env_key) {
-            kit_roots.push(PathBuf::from(pf).join("Windows Kits").join("10").join("bin"));
-            kit_roots.push(PathBuf::from(pf).join("Windows Kits").join("8.1").join("bin"));
+            let base = PathBuf::from(pf).join("Windows Kits");
+            kit_roots.push(base.join("10").join("bin"));
+            kit_roots.push(base.join("8.1").join("bin"));
         }
     }
     kit_roots.push(PathBuf::from(r"C:\Program Files (x86)\Windows Kits\10\bin"));
