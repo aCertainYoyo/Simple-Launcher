@@ -256,7 +256,7 @@ pub fn render_settings(app: &mut SimpleLauncherApp, ui: &mut egui::Ui) {
                     .add_sized(
                         [320.0, 26.0],
                         egui::TextEdit::singleline(&mut app.settings.azure_client_id)
-                            .hint_text("Optional — for Microsoft Account sign-in"),
+                            .hint_text("Built-in default active if blank"),
                     )
                     .changed()
                 {

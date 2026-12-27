@@ -1,9 +1,9 @@
-use crate::app::{ActiveTab, SimpleLauncherApp};
+use crate::app::SimpleLauncherApp;
 use crate::models::AccountKind;
 use crate::ui::theme::{
     danger_button, green_button, page_title, panel_card, row_card, tag_badge, Palette,
 };
-use eframe::egui::{self, Color32, Rounding, Stroke, Vec2};
+use eframe::egui::{self, Rounding, Stroke, Vec2};
 
 pub fn render_accounts(app: &mut SimpleLauncherApp, ui: &mut egui::Ui) {
     page_title(ui, "Accounts");
@@ -11,13 +11,13 @@ pub fn render_accounts(app: &mut SimpleLauncherApp, ui: &mut egui::Ui) {
 
     egui::ScrollArea::vertical().show(ui, |ui| {
         ui.columns(2, |cols| {
-            // Microsoft Login
+            // Microsoft Popout Login (+ optional Device Code fallback)
             panel_card().show(&mut cols[0], |ui| {
                 ui.set_width(ui.available_width());
                 ui.label(egui::RichText::new("Microsoft Account").size(15.0).strong());
                 ui.add_space(4.0);
                 ui.label(
-                    egui::RichText::new("Sign in with Microsoft device code (requires Azure Client ID in Settings).")
+                    egui::RichText::new("Opens the Minecraft Microsoft sign-in popout window.")
                         .size(12.0)
                         .color(Palette::TEXT_SECONDARY),
                 );
@@ -40,7 +40,7 @@ pub fn render_accounts(app: &mut SimpleLauncherApp, ui: &mut egui::Ui) {
                         );
                         ui.add_space(6.0);
                         ui.horizontal(|ui| {
-                            if green_button(ui, "Copy & Open Browser").clicked() {
+                            if green_button(ui, "Copy & Open").clicked() {
                                 ui.output_mut(|o| o.copied_text = prompt.user_code.clone());
                                 let _ = open::that(&prompt.verification_uri);
                                 app.push_toast("Code copied to clipboard.", false);
@@ -50,27 +50,30 @@ pub fn render_accounts(app: &mut SimpleLauncherApp, ui: &mut egui::Ui) {
                             }
                         });
                     });
+                } else if app.ms_login_in_progress {
+                    row_card().show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        ui.horizontal(|ui| {
+                            ui.spinner();
+                            ui.label("Complete sign-in in the Microsoft popout window...");
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                if danger_button(ui, "Cancel").clicked() {
+                                    app.cancel_microsoft_login();
+                                }
+                            });
+                        });
+                    });
                 } else {
                     ui.horizontal(|ui| {
+                        if green_button(ui, "Sign in with Microsoft").clicked() {
+                            app.start_microsoft_popout_login();
+                        }
                         if ui
-                            .add_enabled(
-                                !app.ms_login_in_progress,
-                                egui::Button::new(
-                                    egui::RichText::new("Sign in with Microsoft")
-                                        .strong()
-                                        .color(Color32::WHITE),
-                                )
-                                .fill(Palette::GREEN)
-                                .stroke(Stroke::new(1.0_f32, Palette::GREEN_BRIGHT)),
-                            )
+                            .button("Device Code")
+                            .on_hover_text("Fallback browser code sign-in")
                             .clicked()
                         {
-                            app.start_microsoft_login();
-                        }
-                        if app.settings.azure_client_id.trim().is_empty()
-                            && ui.button("Set Client ID").clicked()
-                        {
-                            app.active_tab = ActiveTab::Settings;
+                            app.start_microsoft_device_code_login();
                         }
                     });
                 }

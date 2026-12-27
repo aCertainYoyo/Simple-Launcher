@@ -3,6 +3,7 @@ pub mod cf_import;
 pub mod loaders;
 pub mod modrinth;
 pub mod mojang;
+pub mod skins;
 
 use anyhow::{anyhow, Context, Result};
 use futures_util::StreamExt;
@@ -11,7 +12,7 @@ use sha1::Digest as _;
 use std::path::Path;
 use tokio::io::AsyncWriteExt;
 
-pub const USER_AGENT: &str = "SimpleLauncher/1.1.0 (https://github.com/aCertainYoyo/Simple-Launcher)";
+pub const USER_AGENT: &str = "SimpleLauncher/1.2.0 (https://github.com/aCertainYoyo/Simple-Launcher)";
 
 pub fn build_http_client() -> Result<Client> {
     Client::builder()

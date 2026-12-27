@@ -8,6 +8,7 @@ use eframe::egui::{self, Color32, Margin, Pos2, Rect, Rounding, Stroke, Vec2};
 enum NavIcon {
     Instances,
     Browse,
+    Skins,
     Console,
     Accounts,
     Settings,
@@ -75,6 +76,16 @@ pub fn render_sidebar(app: &mut SimpleLauncherApp, ctx: &egui::Context) {
                 if app.modrinth_hits.is_empty() && !app.modrinth_loading {
                     app.trigger_modrinth_search(true);
                 }
+            }
+
+            if nav_button(
+                ui,
+                NavIcon::Skins,
+                "Skins",
+                app.active_tab == ActiveTab::Skins,
+                None,
+            ) {
+                app.active_tab = ActiveTab::Skins;
             }
 
             let console_dot = app.running_instance_id.is_some().then_some(Palette::GREEN_BRIGHT);
@@ -313,6 +324,21 @@ fn draw_nav_icon(painter: &egui::Painter, r: Rect, icon: NavIcon, color: Color32
             painter.line_segment(
                 [Pos2::new(glass.x + 3.4, glass.y + 3.4), Pos2::new(c.x + 6.0, c.y + 6.0)],
                 s,
+            );
+        }
+        NavIcon::Skins => {
+            // Crisp pixel Minecraft head icon
+            let head = Rect::from_center_size(c, Vec2::splat(11.0));
+            painter.rect_stroke(head, Rounding::same(1.5), s);
+            painter.rect_filled(
+                Rect::from_center_size(Pos2::new(c.x - 2.3, c.y - 0.5), Vec2::splat(2.0)),
+                Rounding::ZERO,
+                color,
+            );
+            painter.rect_filled(
+                Rect::from_center_size(Pos2::new(c.x + 2.3, c.y - 0.5), Vec2::splat(2.0)),
+                Rounding::ZERO,
+                color,
             );
         }
         NavIcon::Console => {

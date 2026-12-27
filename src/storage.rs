@@ -1,4 +1,4 @@
-use crate::models::{Account, InstalledMod, Instance, LauncherSettings};
+use crate::models::{Account, InstalledMod, Instance, LauncherSettings, SkinHistoryEntry, SkinVariant};
 use anyhow::{Context, Result};
 use directories::ProjectDirs;
 use std::fs;
@@ -38,6 +38,7 @@ impl Storage {
             self.assets_dir(),
             self.runtimes_dir(),
             self.cache_dir(),
+            self.skins_dir(),
         ] {
             fs::create_dir_all(&dir)
                 .with_context(|| format!("Failed to create directory {}", dir.display()))?;
@@ -75,6 +76,89 @@ impl Storage {
 
     pub fn cache_dir(&self) -> PathBuf {
         self.root.join("cache")
+    }
+
+    pub fn skins_dir(&self) -> PathBuf {
+        self.root.join("skins")
+    }
+
+    pub fn skin_file_path(&self, skin_id: &str) -> PathBuf {
+        self.skins_dir().join(format!("{}.png", skin_id))
+    }
+
+    pub fn load_skin_history(&self) -> Vec<SkinHistoryEntry> {
+        let path = self.skins_dir().join("history.json");
+        let mut entries: Vec<SkinHistoryEntry> = fs::read_to_string(&path)
+            .ok()
+            .and_then(|s| serde_json::from_str(&s).ok())
+            .unwrap_or_default();
+        entries.sort_by(|a, b| b.last_used.cmp(&a.last_used));
+        entries
+    }
+
+    pub fn save_skin_history(&self, entries: &[SkinHistoryEntry]) -> Result<()> {
+        fs::create_dir_all(self.skins_dir())?;
+        let path = self.skins_dir().join("history.json");
+        fs::write(&path, serde_json::to_string_pretty(entries)?)?;
+        Ok(())
+    }
+
+    /// Saves a skin PNG into the persistent Skin History (deduplicating by SHA-256 + variant).
+    pub fn record_skin_in_history(
+        &self,
+        name: String,
+        variant: SkinVariant,
+        source: String,
+        png_bytes: &[u8],
+    ) -> Result<Vec<SkinHistoryEntry>> {
+        fs::create_dir_all(self.skins_dir())?;
+        let sha = crate::api::skins::sha256_hex(png_bytes);
+        let mut history = self.load_skin_history();
+        let now = chrono::Utc::now();
+
+        if let Some(existing) = history
+            .iter_mut()
+            .find(|e| e.sha256 == sha && e.variant == variant)
+        {
+            existing.last_used = now;
+            existing.use_count = existing.use_count.saturating_add(1);
+            if !name.trim().is_empty() {
+                existing.name = name;
+            }
+            let p = self.skin_file_path(&existing.id);
+            if !p.is_file() {
+                fs::write(&p, png_bytes)?;
+            }
+        } else {
+            let id = uuid::Uuid::new_v4().to_string();
+            fs::write(self.skin_file_path(&id), png_bytes)?;
+            history.push(SkinHistoryEntry {
+                id,
+                name: if name.trim().is_empty() {
+                    "Custom Skin".to_string()
+                } else {
+                    name
+                },
+                variant,
+                sha256: sha,
+                source,
+                added_at: now,
+                last_used: now,
+                use_count: 1,
+            });
+        }
+
+        history.sort_by(|a, b| b.last_used.cmp(&a.last_used));
+        self.save_skin_history(&history)?;
+        Ok(history)
+    }
+
+    pub fn delete_skin_from_history(&self, skin_id: &str) -> Result<Vec<SkinHistoryEntry>> {
+        let mut history = self.load_skin_history();
+        history.retain(|e| e.id != skin_id);
+        let _ = fs::remove_file(self.skin_file_path(skin_id));
+        self.save_skin_history(&history)?;
+        Ok(history)
     }
 
     pub fn natives_dir(&self, version_id: &str) -> PathBuf {

@@ -1,8 +1,8 @@
 [package]
 name = "simple-launcher"
-version = "1.1.0"
+version = "1.2.0"
 edition = "2021"
-description = "Simple Launcher — A fast, clean Minecraft launcher with Modrinth search, modpack import, and custom icons"
+description = "Simple Launcher — A fast, clean Minecraft launcher with Modrinth search, skin editor & stealer, modpack import, and popout Microsoft sign-in"
 license = "MIT"
 repository = "https://github.com/aCertainYoyo/Simple-Launcher"
 build = "build.rs"
@@ -41,6 +41,7 @@ open = "5"
 rfd = "0.15"
 anyhow = "1"
 urlencoding = "2"
+base64 = "0.22"
 
 [profile.release]
 opt-level = 3

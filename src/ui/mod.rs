@@ -5,4 +5,5 @@ pub mod instance_detail;
 pub mod modrinth;
 pub mod settings;
 pub mod sidebar;
+pub mod skins;
 pub mod theme;

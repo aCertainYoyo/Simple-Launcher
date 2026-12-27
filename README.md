@@ -10,7 +10,8 @@ A clean, fast Minecraft launcher written in Rust for Windows.
 - **Modrinth Browser** — Search Modrinth for mods, modpacks, resource packs, and shaders with one-click installation and automatic dependency resolution.
 - **Modpack Import & Custom Icons** — Import local Modrinth `.mrpack` and CurseForge `.zip` modpacks, and upload custom PNG/JPG/WebP/GIF icons for any instance or modpack.
 - **Automatic Java Runtimes** — Downloads and manages the exact official Mojang Java runtime required per Minecraft version (Java 8 / 17 / 21), with optional custom Java overrides.
-- **Accounts** — Microsoft Account device-code sign-in and offline local profiles.
+- **Skins (Editor, Stealer & History)** — Upload or paint 64×64 skins with live front/back previews, steal any player's skin by username, apply directly to your Minecraft account, and switch back anytime via Skin History.
+- **Accounts** — Built-in popout Microsoft Account sign-in (with Windows Hello passkeys) and offline local profiles.
 - **Auto-Updates** — Checks GitHub Releases on startup and updates in place with SHA-256 verification.
 
 ## Download

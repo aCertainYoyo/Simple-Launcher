@@ -240,7 +240,7 @@ impl Default for LauncherSettings {
             window_height: 720,
             custom_java_path: String::new(),
             auto_download_java: true,
-            azure_client_id: String::new(),
+            azure_client_id: crate::api::auth::DEFAULT_AZURE_CLIENT_ID.to_string(),
             curseforge_api_key: String::new(),
             active_account_id: None,
             close_launcher_on_launch: false,
@@ -250,6 +250,45 @@ impl Default for LauncherSettings {
             update_repo: default_update_repo(),
         }
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum SkinVariant {
+    Classic,
+    Slim,
+}
+
+impl SkinVariant {
+    pub fn api_value(&self) -> &'static str {
+        match self {
+            SkinVariant::Classic => "classic",
+            SkinVariant::Slim => "slim",
+        }
+    }
+
+    pub fn display_name(&self) -> &'static str {
+        match self {
+            SkinVariant::Classic => "Classic (Steve)",
+            SkinVariant::Slim => "Slim (Alex)",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SkinHistoryEntry {
+    pub id: String,
+    pub name: String,
+    pub variant: SkinVariant,
+    pub sha256: String,
+    pub source: String,
+    pub added_at: DateTime<Utc>,
+    pub last_used: DateTime<Utc>,
+    #[serde(default = "default_one")]
+    pub use_count: u32,
+}
+
+fn default_one() -> u32 {
+    1
 }
 
 #[allow(dead_code)]
