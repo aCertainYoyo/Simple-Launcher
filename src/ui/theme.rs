@@ -187,3 +187,28 @@ pub fn page_title(ui: &mut egui::Ui, title: &str) {
             .color(Palette::TEXT_PRIMARY),
     );
 }
+
+/// Modrinth-style smooth green/slate pill toggle switch.
+pub fn pill_toggle(ui: &mut egui::Ui, on: &mut bool) -> egui::Response {
+    let desired_size = Vec2::new(34.0, 18.0);
+    let (rect, mut response) = ui.allocate_exact_size(desired_size, egui::Sense::click());
+    if response.clicked() {
+        *on = !*on;
+        response.mark_changed();
+    }
+    if ui.is_rect_visible(rect) {
+        let how_on = ui.ctx().animate_bool_responsive(response.id, *on);
+        let radius = 0.5 * rect.height();
+        let bg = if *on {
+            Palette::GREEN
+        } else {
+            Color32::from_rgb(56, 62, 74)
+        };
+        ui.painter().rect_filled(rect, Rounding::same(radius), bg);
+        let circle_x = egui::lerp((rect.left() + radius)..=(rect.right() - radius), how_on);
+        let center = egui::pos2(circle_x, rect.center().y);
+        ui.painter()
+            .circle_filled(center, 0.72 * radius, Color32::WHITE);
+    }
+    response
+}

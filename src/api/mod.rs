@@ -1,5 +1,6 @@
 pub mod auth;
 pub mod cf_import;
+pub mod export;
 pub mod loaders;
 pub mod modrinth;
 pub mod mojang;
@@ -12,7 +13,7 @@ use sha1::Digest as _;
 use std::path::Path;
 use tokio::io::AsyncWriteExt;
 
-pub const USER_AGENT: &str = "SimpleLauncher/1.2.0 (https://github.com/aCertainYoyo/Simple-Launcher)";
+pub const USER_AGENT: &str = "SimpleLauncher/1.2.1 (https://github.com/aCertainYoyo/Simple-Launcher)";
 
 pub fn build_http_client() -> Result<Client> {
     Client::builder()
@@ -202,6 +203,9 @@ mod live_api_tests {
                 project_type: ModrinthProjectType::Mod,
                 loader: Some(LoaderType::Fabric),
                 mc_version: Some("1.21.1".into()),
+                categories: Vec::new(),
+                client_env: false,
+                server_env: false,
                 sort: ModrinthSort::Downloads,
                 offset: 0,
                 limit: 5,

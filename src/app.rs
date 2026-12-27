@@ -1,4 +1,5 @@
 use crate::api::cf_import::{self, CurseForgeImportReport, LocalPackKind};
+use crate::api::export::{self, ExportFormat, ExportOptions, ExportSummary};
 use crate::api::loaders::{self, LoaderVersionOption};
 use crate::api::modrinth::{self, ModrinthSearchQuery};
 use crate::api::skins::{self, StolenSkin};
@@ -38,15 +39,35 @@ pub enum ActiveTab {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InstanceDetailTab {
-    Mods,
+    Content,
+    Files,
+    Logs,
     Settings,
+    AddContent,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ContentSort {
+    Name,
+    Size,
+    Status,
+}
+
+impl ContentSort {
+    pub fn label(&self) -> &'static str {
+        match self {
+            ContentSort::Name => "Name",
+            ContentSort::Size => "Size",
+            ContentSort::Status => "Status",
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SkinTab {
+    Selector,
     Editor,
     Stealer,
-    History,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -163,6 +184,11 @@ pub enum AppMessage {
         result: Result<Instance, String>,
     },
     CurseForgeZipFinished(Result<CurseForgeImportReport, String>),
+    ExportFinished(Result<ExportSummary, String>),
+    AccountAvatarFetched {
+        account_id: String,
+        png_bytes: Vec<u8>,
+    },
     IconLoaded {
         url: String,
         rgba: Vec<u8>,
@@ -230,11 +256,33 @@ pub struct SimpleLauncherApp {
     pub mc_versions: Vec<MinecraftVersionSummary>,
     pub mc_versions_loading: bool,
 
-    // Instance detail UI
+    // Instance detail UI (Modrinth-style)
     pub detail_tab: InstanceDetailTab,
+    pub detail_content_type: ModrinthProjectType,
+    pub detail_content_sort: ContentSort,
+    pub detail_filter_disabled_only: bool,
     pub detail_mods: Vec<InstalledMod>,
     pub detail_mod_search: String,
     pub confirm_delete_instance_id: Option<String>,
+
+    // Inline Modrinth "Installing content" filter panel (zero ads)
+    pub inline_hide_installed: bool,
+    pub inline_unlock_version: bool,
+    pub inline_unlock_loader: bool,
+    pub inline_env_client: bool,
+    pub inline_env_server: bool,
+    pub inline_categories: Vec<String>,
+
+    // Export Modpack (.mrpack / .zip) & Quick Rename modals
+    pub export_modal_instance_id: Option<String>,
+    pub export_options: ExportOptions,
+    pub rename_modal_instance_id: Option<String>,
+    pub rename_draft: String,
+
+    // Sidebar "Playing as" account switcher & real 8x8 pixel avatars
+    pub account_switcher_open: bool,
+    pub account_avatar_textures: HashMap<String, egui::TextureHandle>,
+    pub account_avatar_in_flight: HashSet<String>,
 
     // Modrinth Browse UI
     pub modrinth_type: ModrinthProjectType,
@@ -258,7 +306,7 @@ pub struct SimpleLauncherApp {
     pub icon_textures: HashMap<String, egui::TextureHandle>,
     pub icon_in_flight: HashSet<String>,
 
-    // Skins (Editor + Stealer + History)
+    // Skins (Modrinth 3D Selector + Editor + Stealer + History)
     pub skin_tab: SkinTab,
     pub skin_editor_rgba: Vec<u8>,
     pub skin_editor_variant: SkinVariant,
@@ -272,8 +320,13 @@ pub struct SimpleLauncherApp {
     pub skin_redo_stack: Vec<Vec<u8>>,
     pub skin_editor_stroke_snapshot_taken: bool,
     pub skin_preview_dirty: bool,
-    pub skin_preview_front: Option<egui::TextureHandle>,
-    pub skin_preview_back: Option<egui::TextureHandle>,
+    pub skin_3d_yaw: f32,
+    pub skin_3d_pitch: f32,
+    pub skin_3d_dirty: bool,
+    pub skin_3d_texture: Option<egui::TextureHandle>,
+    pub skin_search_query: String,
+    pub active_skin_sha256: Option<String>,
+    pub starter_skin_textures: Vec<(String, SkinVariant, egui::TextureHandle)>,
     pub skin_uploading: bool,
 
     pub skin_stealer_query: String,
@@ -373,20 +426,39 @@ impl SimpleLauncherApp {
         let should_auto_check = settings.auto_check_updates;
 
         // Pre-populate editor with most recent history skin if available, otherwise starter skin
-        let (initial_skin_rgba, initial_skin_variant, initial_skin_name) = skin_history
-            .first()
-            .and_then(|e| {
-                let bytes = std::fs::read(storage.skin_file_path(&e.id)).ok()?;
-                let rgba = skins::decode_skin_to_64x64_rgba(&bytes).ok()?;
-                Some((rgba, e.variant, e.name.clone()))
-            })
-            .unwrap_or_else(|| {
-                (
-                    skins::make_default_skin_rgba(),
-                    SkinVariant::Classic,
-                    "Custom Skin".to_string(),
-                )
-            });
+        let (initial_skin_rgba, initial_skin_variant, initial_skin_name, initial_skin_sha) =
+            skin_history
+                .first()
+                .and_then(|e| {
+                    let bytes = std::fs::read(storage.skin_file_path(&e.id)).ok()?;
+                    let rgba = skins::decode_skin_to_64x64_rgba(&bytes).ok()?;
+                    Some((rgba, e.variant, e.name.clone(), Some(e.sha256.clone())))
+                })
+                .unwrap_or_else(|| {
+                    (
+                        skins::make_default_skin_rgba(),
+                        SkinVariant::Classic,
+                        "Steve".to_string(),
+                        None,
+                    )
+                });
+
+        let default_export_opts = ExportOptions {
+            format: ExportFormat::ModrinthMrpack,
+            pack_name: String::new(),
+            pack_version: "1.0.0".to_string(),
+            author: accounts
+                .first()
+                .map(|a| a.username.clone())
+                .unwrap_or_else(|| "Player".to_string()),
+            summary: String::new(),
+            include_mods: true,
+            include_configs: true,
+            include_resourcepacks: true,
+            include_shaderpacks: true,
+            include_options_txt: false,
+            include_saves: false,
+        };
 
         let mut app = Self {
             runtime,
@@ -414,10 +486,26 @@ impl SimpleLauncherApp {
             cf_import_modal: None,
             mc_versions: Vec::new(),
             mc_versions_loading: false,
-            detail_tab: InstanceDetailTab::Mods,
+            detail_tab: InstanceDetailTab::Content,
+            detail_content_type: ModrinthProjectType::Mod,
+            detail_content_sort: ContentSort::Name,
+            detail_filter_disabled_only: false,
             detail_mods: Vec::new(),
             detail_mod_search: String::new(),
             confirm_delete_instance_id: None,
+            inline_hide_installed: false,
+            inline_unlock_version: false,
+            inline_unlock_loader: false,
+            inline_env_client: false,
+            inline_env_server: false,
+            inline_categories: Vec::new(),
+            export_modal_instance_id: None,
+            export_options: default_export_opts,
+            rename_modal_instance_id: None,
+            rename_draft: String::new(),
+            account_switcher_open: false,
+            account_avatar_textures: HashMap::new(),
+            account_avatar_in_flight: HashSet::new(),
             modrinth_type: ModrinthProjectType::Mod,
             modrinth_query: String::new(),
             modrinth_sort: ModrinthSort::Downloads,
@@ -435,7 +523,7 @@ impl SimpleLauncherApp {
             modrinth_inspect_loading: false,
             icon_textures: HashMap::new(),
             icon_in_flight: HashSet::new(),
-            skin_tab: SkinTab::Editor,
+            skin_tab: SkinTab::Selector,
             skin_editor_rgba: initial_skin_rgba,
             skin_editor_variant: initial_skin_variant,
             skin_editor_name: initial_skin_name,
@@ -448,8 +536,13 @@ impl SimpleLauncherApp {
             skin_redo_stack: Vec::new(),
             skin_editor_stroke_snapshot_taken: false,
             skin_preview_dirty: true,
-            skin_preview_front: None,
-            skin_preview_back: None,
+            skin_3d_yaw: -0.42,
+            skin_3d_pitch: 0.14,
+            skin_3d_dirty: true,
+            skin_3d_texture: None,
+            skin_search_query: String::new(),
+            active_skin_sha256: initial_skin_sha,
+            starter_skin_textures: Vec::new(),
             skin_uploading: false,
             skin_stealer_query: String::new(),
             skin_stealer_loading: false,
@@ -489,34 +582,44 @@ impl SimpleLauncherApp {
         app
     }
 
-    // ---- Skin Editor, Stealer & History helpers ----
+    // ---- Skin Selector, 3D Renderer, Editor, Stealer & History helpers ----
 
-    pub fn ensure_editor_preview_textures(&mut self, ctx: &egui::Context) {
-        if !self.skin_preview_dirty
-            && self.skin_preview_front.is_some()
-            && self.skin_preview_back.is_some()
-        {
+    pub fn ensure_editor_3d_texture(&mut self, ctx: &egui::Context) {
+        if !self.skin_3d_dirty && !self.skin_preview_dirty && self.skin_3d_texture.is_some() {
             return;
         }
-        let (fw, fh, frgba) = skins::render_character_preview_16x32(
+        let (w, h) = (220usize, 300usize);
+        let rgba = skins::render_3d_character_rgba(
             &self.skin_editor_rgba,
             self.skin_editor_variant,
-            false,
+            self.skin_3d_yaw,
+            self.skin_3d_pitch,
             self.skin_show_overlay,
+            w,
+            h,
         );
-        let (bw, bh, brgba) = skins::render_character_preview_16x32(
-            &self.skin_editor_rgba,
-            self.skin_editor_variant,
-            true,
-            self.skin_show_overlay,
-        );
-        let f_img = egui::ColorImage::from_rgba_unmultiplied([fw, fh], &frgba);
-        let b_img = egui::ColorImage::from_rgba_unmultiplied([bw, bh], &brgba);
-        self.skin_preview_front =
-            Some(ctx.load_texture("skin_ed_front", f_img, egui::TextureOptions::NEAREST));
-        self.skin_preview_back =
-            Some(ctx.load_texture("skin_ed_back", b_img, egui::TextureOptions::NEAREST));
+        let img = egui::ColorImage::from_rgba_unmultiplied([w, h], &rgba);
+        self.skin_3d_texture =
+            Some(ctx.load_texture("skin_3d_stage", img, egui::TextureOptions::LINEAR));
+        self.skin_3d_dirty = false;
         self.skin_preview_dirty = false;
+    }
+
+    pub fn ensure_starter_skin_textures(&mut self, ctx: &egui::Context) {
+        if !self.starter_skin_textures.is_empty() {
+            return;
+        }
+        let (w, h) = (112usize, 136usize);
+        for (name, variant, rgba) in skins::make_starter_skins() {
+            let rendered = skins::render_3d_character_rgba(&rgba, variant, -0.38, 0.14, true, w, h);
+            let tex = ctx.load_texture(
+                format!("starter_skin_{}", name),
+                egui::ColorImage::from_rgba_unmultiplied([w, h], &rendered),
+                egui::TextureOptions::LINEAR,
+            );
+            self.starter_skin_textures
+                .push((name.to_string(), variant, tex));
+        }
     }
 
     pub fn ensure_stolen_preview_textures(&mut self, ctx: &egui::Context, stolen: &StolenSkin) {
@@ -528,19 +631,26 @@ impl SimpleLauncherApp {
             return;
         }
         if let Ok(rgba) = skins::decode_skin_to_64x64_rgba(&stolen.png_bytes) {
-            let (fw, fh, frgba) =
-                skins::render_character_preview_16x32(&rgba, stolen.variant, false, true);
-            let (bw, bh, brgba) =
-                skins::render_character_preview_16x32(&rgba, stolen.variant, true, true);
+            let (w, h) = (150usize, 240usize);
+            let frgba = skins::render_3d_character_rgba(&rgba, stolen.variant, -0.38, 0.12, true, w, h);
+            let brgba = skins::render_3d_character_rgba(
+                &rgba,
+                stolen.variant,
+                std::f32::consts::PI - 0.38,
+                0.12,
+                true,
+                w,
+                h,
+            );
             self.stolen_preview_front = Some(ctx.load_texture(
                 "stolen_front",
-                egui::ColorImage::from_rgba_unmultiplied([fw, fh], &frgba),
-                egui::TextureOptions::NEAREST,
+                egui::ColorImage::from_rgba_unmultiplied([w, h], &frgba),
+                egui::TextureOptions::LINEAR,
             ));
             self.stolen_preview_back = Some(ctx.load_texture(
                 "stolen_back",
-                egui::ColorImage::from_rgba_unmultiplied([bw, bh], &brgba),
-                egui::TextureOptions::NEAREST,
+                egui::ColorImage::from_rgba_unmultiplied([w, h], &brgba),
+                egui::TextureOptions::LINEAR,
             ));
             self.stolen_preview_key = Some(key);
         }
@@ -556,15 +666,64 @@ impl SimpleLauncherApp {
         }
         let bytes = std::fs::read(self.storage.skin_file_path(&entry.id)).ok()?;
         let rgba = skins::decode_skin_to_64x64_rgba(&bytes).ok()?;
-        let (w, h, prev) = skins::render_character_preview_16x32(&rgba, entry.variant, false, true);
+        let (w, h) = (112usize, 136usize);
+        let prev = skins::render_3d_character_rgba(&rgba, entry.variant, -0.38, 0.14, true, w, h);
         let tex = ctx.load_texture(
             format!("skin_hist_{}", entry.id),
             egui::ColorImage::from_rgba_unmultiplied([w, h], &prev),
-            egui::TextureOptions::NEAREST,
+            egui::TextureOptions::LINEAR,
         );
         self.history_skin_textures
             .insert(entry.id.clone(), tex.clone());
         Some(tex)
+    }
+
+    pub fn ensure_account_avatar(
+        &mut self,
+        ctx: &egui::Context,
+        acc: &Account,
+    ) -> Option<egui::TextureHandle> {
+        if let Some(tex) = self.account_avatar_textures.get(&acc.id) {
+            return Some(tex.clone());
+        }
+        let avatar_path = self.storage.account_avatar_path(&acc.id);
+        if let Ok(bytes) = std::fs::read(&avatar_path) {
+            if let Ok(img) = image::load_from_memory(&bytes) {
+                let rgba = img.to_rgba8();
+                let (w, h) = rgba.dimensions();
+                let tex = ctx.load_texture(
+                    format!("acc_avatar_{}", acc.id),
+                    egui::ColorImage::from_rgba_unmultiplied([w as usize, h as usize], &rgba.into_raw()),
+                    egui::TextureOptions::NEAREST,
+                );
+                self.account_avatar_textures
+                    .insert(acc.id.clone(), tex.clone());
+                return Some(tex);
+            }
+        }
+        // Background fetch real Minecraft player skin head for Microsoft accounts
+        if acc.kind == AccountKind::Microsoft && !self.account_avatar_in_flight.contains(&acc.id) {
+            self.account_avatar_in_flight.insert(acc.id.clone());
+            let client = self.http.clone();
+            let tx = self.tx.clone();
+            let acc_id = acc.id.clone();
+            let uuid = acc.uuid.clone();
+            let uname = acc.username.clone();
+            self.runtime.spawn(async move {
+                if let Ok(s) = skins::fetch_skin_by_uuid(&client, &uuid, Some(&uname)).await {
+                    let _ = tx.send(AppMessage::AccountAvatarFetched {
+                        account_id: acc_id,
+                        png_bytes: s.png_bytes,
+                    });
+                }
+            });
+        }
+        None
+    }
+
+    pub fn switch_active_account(&mut self, account_id: &str) {
+        self.settings.active_account_id = Some(account_id.to_string());
+        let _ = self.storage.save_settings(&self.settings);
     }
 
     pub fn skin_editor_set_pixel(&mut self, x: usize, y: usize, rgba: [u8; 4]) {
@@ -581,6 +740,7 @@ impl SimpleLauncherApp {
         }
         self.skin_editor_rgba[idx..idx + 4].copy_from_slice(&rgba);
         self.skin_preview_dirty = true;
+        self.skin_3d_dirty = true;
     }
 
     pub fn skin_editor_flood_fill(
@@ -624,6 +784,7 @@ impl SimpleLauncherApp {
             }
         }
         self.skin_preview_dirty = true;
+        self.skin_3d_dirty = true;
     }
 
     fn push_skin_undo_snapshot(&mut self) {
@@ -639,6 +800,7 @@ impl SimpleLauncherApp {
             self.skin_redo_stack.push(self.skin_editor_rgba.clone());
             self.skin_editor_rgba = prev;
             self.skin_preview_dirty = true;
+            self.skin_3d_dirty = true;
         }
     }
 
@@ -647,6 +809,7 @@ impl SimpleLauncherApp {
             self.skin_undo_stack.push(self.skin_editor_rgba.clone());
             self.skin_editor_rgba = next;
             self.skin_preview_dirty = true;
+            self.skin_3d_dirty = true;
         }
     }
 
@@ -658,6 +821,7 @@ impl SimpleLauncherApp {
                 self.skin_editor_variant = variant;
                 self.skin_editor_name = name;
                 self.skin_preview_dirty = true;
+                self.skin_3d_dirty = true;
             }
             Err(e) => {
                 self.push_toast(format!("Could not load skin: {}", e), true);
@@ -695,11 +859,18 @@ impl SimpleLauncherApp {
             .unwrap_or_else(|| "Uploaded Skin".to_string());
 
         self.load_skin_into_editor(stem.clone(), self.skin_editor_variant, &normalized);
+        self.save_skin_bytes_to_history(
+            stem.clone(),
+            self.skin_editor_variant,
+            "Uploaded".to_string(),
+            &normalized,
+        );
+        self.active_skin_sha256 = Some(skins::sha256_hex(&normalized));
 
         if apply_immediately {
             self.equip_skin_bytes(stem, self.skin_editor_variant, "Uploaded".to_string(), normalized);
         } else {
-            self.push_toast(format!("Loaded '{}' into Skin Editor.", stem), false);
+            self.push_toast(format!("Added '{}' to Saved Skins.", stem), false);
         }
     }
 
@@ -1109,11 +1280,213 @@ impl SimpleLauncherApp {
     }
 
     pub fn open_instance_detail(&mut self, instance_id: &str) {
-        self.detail_tab = InstanceDetailTab::Mods;
+        self.detail_tab = InstanceDetailTab::Content;
+        self.detail_content_type = ModrinthProjectType::Mod;
         self.detail_mod_search.clear();
+        self.detail_filter_disabled_only = false;
         self.confirm_delete_instance_id = None;
-        self.detail_mods = self.storage.scan_instance_mods(instance_id);
+        self.scan_current_detail_content(instance_id);
         self.active_tab = ActiveTab::InstanceDetail(instance_id.to_string());
+    }
+
+    pub fn scan_current_detail_content(&mut self, instance_id: &str) {
+        self.detail_mods = match self.detail_content_type {
+            ModrinthProjectType::Mod => self.storage.scan_instance_mods(instance_id),
+            other => self
+                .storage
+                .scan_instance_pack_files(instance_id, other.instance_subdir()),
+        };
+    }
+
+    pub fn open_inline_add_content(&mut self, instance_id: &str, ptype: ModrinthProjectType) {
+        self.select_modrinth_target_instance(instance_id);
+        self.modrinth_type = ptype;
+        self.detail_content_type = ptype;
+        self.modrinth_query.clear();
+        self.inline_unlock_version = false;
+        self.inline_unlock_loader = false;
+        self.inline_env_client = false;
+        self.inline_env_server = false;
+        self.inline_categories.clear();
+        self.scan_current_detail_content(instance_id);
+        self.detail_tab = InstanceDetailTab::AddContent;
+        self.trigger_inline_content_search(true);
+    }
+
+    pub fn trigger_inline_content_search(&mut self, reset: bool) {
+        if reset {
+            self.modrinth_offset = 0;
+            self.modrinth_hits.clear();
+            self.modrinth_loading = true;
+        }
+        self.modrinth_error = None;
+
+        let q = ModrinthSearchQuery {
+            query: self.modrinth_query.clone(),
+            project_type: self.modrinth_type,
+            loader: if self.modrinth_type == ModrinthProjectType::Mod {
+                self.modrinth_loader_filter
+            } else {
+                None
+            },
+            mc_version: (!self.modrinth_mc_version_filter.trim().is_empty())
+                .then(|| self.modrinth_mc_version_filter.clone()),
+            categories: self.inline_categories.clone(),
+            client_env: self.inline_env_client,
+            server_env: self.inline_env_server,
+            sort: self.modrinth_sort,
+            offset: self.modrinth_offset,
+            limit: 20,
+        };
+        let client = self.http.clone();
+        let tx = self.tx.clone();
+        let append = !reset;
+
+        self.runtime.spawn(async move {
+            let res = modrinth::search_projects(&client, &q)
+                .await
+                .map_err(|e| e.to_string());
+            let _ = tx.send(AppMessage::ModrinthSearchDone {
+                append,
+                result: res,
+            });
+        });
+    }
+
+    pub fn is_modrinth_hit_installed(&self, hit: &ModrinthSearchHit) -> bool {
+        let norm = |s: &str| -> String {
+            s.chars()
+                .filter(|c| c.is_alphanumeric())
+                .map(|c| c.to_ascii_lowercase())
+                .collect()
+        };
+        let hit_slug = norm(&hit.slug);
+        let hit_title = norm(&hit.title);
+        if hit_slug.is_empty() && hit_title.is_empty() {
+            return false;
+        }
+        self.detail_mods.iter().any(|m| {
+            if let Some(ref mid) = m.mod_id {
+                let nm = norm(mid);
+                if !nm.is_empty() && (nm == hit_slug || nm == hit_title) {
+                    return true;
+                }
+            }
+            let dn = norm(&m.display_name);
+            let fn_stem = norm(
+                m.file_name
+                    .trim_end_matches(".disabled")
+                    .trim_end_matches(".jar")
+                    .trim_end_matches(".zip"),
+            );
+            (!dn.is_empty() && (dn == hit_title || dn == hit_slug))
+                || (!hit_slug.is_empty() && fn_stem.starts_with(&hit_slug))
+        })
+    }
+
+    pub fn open_export_modal(&mut self, instance_id: &str, fmt: ExportFormat) {
+        let Some(inst) = self.instances.iter().find(|i| i.id == instance_id).cloned() else {
+            return;
+        };
+        let author = self
+            .active_account()
+            .map(|a| a.username.clone())
+            .unwrap_or_else(|| "Player".to_string());
+        let mut opts = ExportOptions::from_instance(&inst, author);
+        opts.format = fmt;
+        self.export_options = opts;
+        self.export_modal_instance_id = Some(instance_id.to_string());
+    }
+
+    pub fn start_export_modpack(&mut self, instance_id: &str, opts: ExportOptions) {
+        let Some(inst) = self.instances.iter().find(|i| i.id == instance_id).cloned() else {
+            return;
+        };
+        let safe_name = opts
+            .pack_name
+            .trim()
+            .chars()
+            .map(|c| if c.is_alphanumeric() || c == '-' || c == '_' { c } else { '_' })
+            .collect::<String>();
+        let default_file = format!(
+            "{}-{}.{}",
+            if safe_name.is_empty() { "modpack" } else { &safe_name },
+            opts.pack_version.trim(),
+            opts.format.extension()
+        );
+        let filter_label = match opts.format {
+            ExportFormat::ModrinthMrpack => "Modrinth Modpack (.mrpack)",
+            ExportFormat::CurseForgeZip => "CurseForge Modpack (.zip)",
+        };
+        let Some(dest) = rfd::FileDialog::new()
+            .set_file_name(default_file)
+            .add_filter(filter_label, &[opts.format.extension()])
+            .save_file()
+        else {
+            return;
+        };
+
+        self.export_modal_instance_id = None;
+        self.progress = ProgressState {
+            active: true,
+            title: format!("Exporting {}", inst.name),
+            detail: "Starting export...".to_string(),
+            fraction: 0.05,
+        };
+
+        let client = self.http.clone();
+        let storage = self.storage.clone();
+        let tx = self.tx.clone();
+        let title_p = format!("Exporting {}", inst.name);
+
+        self.runtime.spawn(async move {
+            let tx_p = tx.clone();
+            let res = export::export_instance_modpack(
+                &client,
+                &storage,
+                &inst,
+                &opts,
+                &dest,
+                move |detail, frac| {
+                    let _ = tx_p.send(AppMessage::ModpackInstallProgress {
+                        title: title_p.clone(),
+                        detail: detail.to_string(),
+                        fraction: frac,
+                    });
+                },
+            )
+            .await
+            .map_err(|e| e.to_string());
+            let _ = tx.send(AppMessage::ExportFinished(res));
+        });
+    }
+
+    pub fn open_rename_modal(&mut self, instance_id: &str) {
+        if let Some(inst) = self.instances.iter().find(|i| i.id == instance_id) {
+            self.rename_draft = inst.name.clone();
+            self.rename_modal_instance_id = Some(instance_id.to_string());
+        }
+    }
+
+    pub fn duplicate_instance(&mut self, instance_id: &str) {
+        let Some(src) = self.instances.iter().find(|i| i.id == instance_id).cloned() else {
+            return;
+        };
+        let mut copy = src.clone();
+        copy.id = uuid::Uuid::new_v4().to_string();
+        copy.name = format!("{} (Copy)", src.name);
+        copy.created_at = Utc::now();
+        copy.last_played = None;
+        copy.play_time_secs = 0;
+
+        if let Err(e) = self.storage.duplicate_instance_files(&src.id, &copy.id) {
+            self.push_toast(format!("Duplicate failed: {}", e), true);
+            return;
+        }
+        let copy_name = copy.name.clone();
+        self.instances.insert(0, copy);
+        let _ = self.storage.save_instances(&self.instances);
+        self.push_toast(format!("Duplicated as '{}'.", copy_name), false);
     }
 
     pub fn delete_instance(&mut self, instance_id: &str) {
@@ -1138,13 +1511,6 @@ impl SimpleLauncherApp {
         }
     }
 
-    pub fn open_modrinth_for_instance(&mut self, instance_id: &str) {
-        self.modrinth_type = ModrinthProjectType::Mod;
-        self.select_modrinth_target_instance(instance_id);
-        self.active_tab = ActiveTab::Browse;
-        self.trigger_modrinth_search(true);
-    }
-
     pub fn trigger_modrinth_search(&mut self, reset: bool) {
         if reset {
             self.modrinth_offset = 0;
@@ -1159,6 +1525,9 @@ impl SimpleLauncherApp {
             loader: self.modrinth_loader_filter,
             mc_version: (!self.modrinth_mc_version_filter.trim().is_empty())
                 .then(|| self.modrinth_mc_version_filter.clone()),
+            categories: Vec::new(),
+            client_env: false,
+            server_env: false,
             sort: self.modrinth_sort,
             offset: self.modrinth_offset,
             limit: 20,
@@ -1737,7 +2106,7 @@ impl SimpleLauncherApp {
                             self.push_toast(note.clone(), false);
                             self.push_log(LogLevel::System, format!("{} -> {:?}", note, files));
                             if self.active_tab == ActiveTab::InstanceDetail(instance_id.clone()) {
-                                self.detail_mods = self.storage.scan_instance_mods(&instance_id);
+                                self.scan_current_detail_content(&instance_id);
                             }
                         }
                         Err(e) => {
@@ -1805,6 +2174,42 @@ impl SimpleLauncherApp {
                         }
                     }
                 }
+                AppMessage::ExportFinished(res) => {
+                    self.progress.active = false;
+                    match res {
+                        Ok(sum) => {
+                            let fname = sum
+                                .output_path
+                                .file_name()
+                                .map(|s| s.to_string_lossy().to_string())
+                                .unwrap_or_else(|| "modpack".to_string());
+                            self.push_toast(format!("Exported {}!", fname), false);
+                            self.push_log(
+                                LogLevel::System,
+                                format!(
+                                    "Exported {} ({:?}): {} Modrinth ref(s), {} override file(s).",
+                                    sum.output_path.display(),
+                                    sum.format,
+                                    sum.modrinth_referenced_count,
+                                    sum.override_files_count
+                                ),
+                            );
+                        }
+                        Err(e) => {
+                            self.push_toast(format!("Export failed: {}", e), true);
+                            self.push_log(LogLevel::Error, format!("Export failed: {}", e));
+                        }
+                    }
+                }
+                AppMessage::AccountAvatarFetched {
+                    account_id,
+                    png_bytes,
+                } => {
+                    self.account_avatar_in_flight.remove(&account_id);
+                    if self.storage.save_account_avatar(&account_id, &png_bytes).is_ok() {
+                        self.account_avatar_textures.remove(&account_id);
+                    }
+                }
                 AppMessage::IconLoaded {
                     url,
                     rgba,
@@ -1840,19 +2245,24 @@ impl SimpleLauncherApp {
                             let uuid = acc.uuid.clone();
                             self.accounts.retain(|a| a.uuid != acc.uuid);
                             self.accounts.push(acc);
-                            self.settings.active_account_id = Some(id);
+                            self.settings.active_account_id = Some(id.clone());
                             let _ = self.storage.save_accounts(&self.accounts);
                             let _ = self.storage.save_settings(&self.settings);
                             self.push_toast(format!("Signed in as {}.", name), false);
 
-                            // Silently pull current account skin into editor & history
+                            // Silently pull current account skin into editor, history & sidebar head avatar
                             let client = self.http.clone();
                             let tx = self.tx.clone();
                             let uname = name.clone();
+                            let acc_id_clone = id.clone();
                             self.runtime.spawn(async move {
                                 if let Ok(s) =
                                     skins::fetch_skin_by_uuid(&client, &uuid, Some(&uname)).await
                                 {
+                                    let _ = tx.send(AppMessage::AccountAvatarFetched {
+                                        account_id: acc_id_clone,
+                                        png_bytes: s.png_bytes.clone(),
+                                    });
                                     let _ = tx.send(AppMessage::SkinStolen {
                                         load_into_editor: true,
                                         result: Ok(s),
@@ -1886,6 +2296,17 @@ impl SimpleLauncherApp {
                                 ) {
                                     self.skin_history = updated;
                                     self.history_skin_textures.clear();
+                                    self.active_skin_sha256 =
+                                        Some(skins::sha256_hex(&stolen.png_bytes));
+                                }
+                                if let Some(acc) = self.active_account().cloned() {
+                                    if self
+                                        .storage
+                                        .save_account_avatar(&acc.id, &stolen.png_bytes)
+                                        .is_ok()
+                                    {
+                                        self.account_avatar_textures.remove(&acc.id);
+                                    }
                                 }
                             } else {
                                 self.skin_stealer_result = Some(stolen);
@@ -1911,11 +2332,15 @@ impl SimpleLauncherApp {
                     self.skin_uploading = false;
                     match result {
                         Ok(updated_acc) => {
+                            let acc_id = updated_acc.id.clone();
                             if let Some(existing) =
-                                self.accounts.iter_mut().find(|a| a.id == updated_acc.id)
+                                self.accounts.iter_mut().find(|a| a.id == acc_id)
                             {
                                 *existing = updated_acc;
                                 let _ = self.storage.save_accounts(&self.accounts);
+                            }
+                            if self.storage.save_account_avatar(&acc_id, &png_bytes).is_ok() {
+                                self.account_avatar_textures.remove(&acc_id);
                             }
                             if let Ok(updated_hist) = self.storage.record_skin_in_history(
                                 name.clone(),
@@ -1925,6 +2350,7 @@ impl SimpleLauncherApp {
                             ) {
                                 self.skin_history = updated_hist;
                                 self.history_skin_textures.clear();
+                                self.active_skin_sha256 = Some(skins::sha256_hex(&png_bytes));
                             }
                             self.push_toast(
                                 format!("Applied '{}' to your Minecraft account!", name),
@@ -2082,6 +2508,7 @@ impl eframe::App for SimpleLauncherApp {
             || self.skin_uploading
             || !self.installing_modrinth_ids.is_empty()
             || !self.icon_in_flight.is_empty()
+            || !self.account_avatar_in_flight.is_empty()
             || self.running_instance_id.is_some()
             || !self.toasts.is_empty()
         {

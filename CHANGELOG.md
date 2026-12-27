@@ -1,5 +1,13 @@
 # Changelog
 
+## v1.2.1
+
+### What's New
+- **Modrinth-Style Instance View (Zero Ads)**: Clicking an instance now opens a clean Modrinth-style management screen with `Content`, `Files`, `Logs`, and `Settings` tabs, `Mods | Resource Packs | Data Packs | Shaders` sub-tabs, pill toggle switches, and an inline **+ Add content** Modrinth browser with right-hand version/loader/environment/category filters and `✓ Installed` badges.
+- **Three-Dots (`⋮`) Instance Menu & Settings Icon Picker**: Quickly **Edit / Rename**, open **Settings** (including **Change Icon** / **Reset to Default**), **Open folder**, **Duplicate**, **Export modpack**, or **Delete** any instance from its header or Home card.
+- **Modpack Export (`.mrpack` & CurseForge `.zip`)**: Export any instance directly to a **Modrinth `.mrpack`** (with automatic Modrinth SHA-512 hash matching) or a **CurseForge `.zip`** modpack (`manifest.json`, `modlist.html`, and `overrides/`).
+- **3D Skin Selector & "Playing as" Account Switcher**: Interactive drag-to-rotate 3D Minecraft character model on the Skin Selector with Saved & Default skin grids, plus a bottom-left **Playing as** account switcher popup showing crisp pixel-art player head avatars.
+
 ## v1.2.0
 
 ### What's New

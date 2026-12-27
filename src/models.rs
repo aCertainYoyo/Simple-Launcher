@@ -118,18 +118,34 @@ impl Instance {
     }
 
     pub fn format_play_time(&self) -> String {
-        if self.play_time_secs < 60 {
-            if self.play_time_secs == 0 {
-                "Never played".to_string()
-            } else {
-                format!("{}s played", self.play_time_secs)
-            }
-        } else if self.play_time_secs < 3600 {
-            format!("{}m played", self.play_time_secs / 60)
+        if self.play_time_secs == 0 {
+            return "Never played".to_string();
+        }
+        let mins = self.play_time_secs / 60;
+        let hours = mins / 60;
+        let rem_mins = mins % 60;
+        if hours > 0 {
+            format!("{}h {}m played", hours, rem_mins)
+        } else if mins > 0 {
+            format!("{}m played", mins)
         } else {
-            let h = self.play_time_secs / 3600;
-            let m = (self.play_time_secs % 3600) / 60;
-            format!("{}h {}m played", h, m)
+            format!("{}s played", self.play_time_secs)
+        }
+    }
+
+    pub fn format_last_played(&self) -> String {
+        let Some(lp) = self.last_played else {
+            return "Never".to_string();
+        };
+        let secs = (Utc::now() - lp).num_seconds().max(0);
+        if secs < 60 {
+            "just now".to_string()
+        } else if secs < 3600 {
+            format!("{}m ago", secs / 60)
+        } else if secs < 86400 {
+            format!("{}h ago", secs / 3600)
+        } else {
+            format!("{}d ago", secs / 86400)
         }
     }
 }
@@ -310,6 +326,7 @@ pub enum ModrinthProjectType {
     Mod,
     Modpack,
     ResourcePack,
+    DataPack,
     Shader,
 }
 
@@ -319,6 +336,7 @@ impl ModrinthProjectType {
             ModrinthProjectType::Mod => "mod",
             ModrinthProjectType::Modpack => "modpack",
             ModrinthProjectType::ResourcePack => "resourcepack",
+            ModrinthProjectType::DataPack => "datapack",
             ModrinthProjectType::Shader => "shader",
         }
     }
@@ -328,6 +346,7 @@ impl ModrinthProjectType {
             ModrinthProjectType::Mod => "Mods",
             ModrinthProjectType::Modpack => "Modpacks",
             ModrinthProjectType::ResourcePack => "Resource Packs",
+            ModrinthProjectType::DataPack => "Data Packs",
             ModrinthProjectType::Shader => "Shaders",
         }
     }
@@ -337,15 +356,26 @@ impl ModrinthProjectType {
             ModrinthProjectType::Mod => "mods",
             ModrinthProjectType::Modpack => "",
             ModrinthProjectType::ResourcePack => "resourcepacks",
+            ModrinthProjectType::DataPack => "datapacks",
             ModrinthProjectType::Shader => "shaderpacks",
         }
     }
 
-    pub fn all() -> [ModrinthProjectType; 4] {
+    pub fn all() -> [ModrinthProjectType; 5] {
         [
             ModrinthProjectType::Mod,
             ModrinthProjectType::Modpack,
             ModrinthProjectType::ResourcePack,
+            ModrinthProjectType::DataPack,
+            ModrinthProjectType::Shader,
+        ]
+    }
+
+    pub fn instance_content_types() -> [ModrinthProjectType; 4] {
+        [
+            ModrinthProjectType::Mod,
+            ModrinthProjectType::ResourcePack,
+            ModrinthProjectType::DataPack,
             ModrinthProjectType::Shader,
         ]
     }

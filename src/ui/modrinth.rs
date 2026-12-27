@@ -404,7 +404,7 @@ pub fn render_browse(app: &mut SimpleLauncherApp, ui: &mut egui::Ui) {
     }
 }
 
-fn render_versions_modal(app: &mut SimpleLauncherApp, ctx: &egui::Context) {
+pub fn render_versions_modal(app: &mut SimpleLauncherApp, ctx: &egui::Context) {
     let Some(hit) = app.modrinth_inspect_hit.clone() else {
         return;
     };

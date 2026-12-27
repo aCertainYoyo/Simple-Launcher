@@ -21,6 +21,9 @@ pub struct ModrinthSearchQuery {
     pub project_type: ModrinthProjectType,
     pub loader: Option<LoaderType>,
     pub mc_version: Option<String>,
+    pub categories: Vec<String>,
+    pub client_env: bool,
+    pub server_env: bool,
     pub sort: ModrinthSort,
     pub offset: u32,
     pub limit: u32,
@@ -31,7 +34,6 @@ pub fn build_facets_json(q: &ModrinthSearchQuery) -> String {
     let mut facets: Vec<Vec<String>> = Vec::new();
     facets.push(vec![format!("project_type:{}", q.project_type.api_value())]);
 
-    // Loader facets apply to Mods and Modpacks (resourcepacks/shaders don't filter by fabric/forge loader)
     if matches!(
         q.project_type,
         ModrinthProjectType::Mod | ModrinthProjectType::Modpack
@@ -48,6 +50,26 @@ pub fn build_facets_json(q: &ModrinthSearchQuery) -> String {
         if !trimmed.is_empty() {
             facets.push(vec![format!("versions:{}", trimmed)]);
         }
+    }
+
+    for cat in &q.categories {
+        let c = cat.trim().to_ascii_lowercase();
+        if !c.is_empty() {
+            facets.push(vec![format!("categories:{}", c)]);
+        }
+    }
+
+    if q.client_env {
+        facets.push(vec![
+            "client_side:required".to_string(),
+            "client_side:optional".to_string(),
+        ]);
+    }
+    if q.server_env {
+        facets.push(vec![
+            "server_side:required".to_string(),
+            "server_side:optional".to_string(),
+        ]);
     }
 
     serde_json::to_string(&facets).unwrap_or_else(|_| "[]".to_string())
@@ -533,6 +555,9 @@ mod tests {
             project_type: ModrinthProjectType::Mod,
             loader: Some(LoaderType::Fabric),
             mc_version: Some("1.21.1".into()),
+            categories: Vec::new(),
+            client_env: false,
+            server_env: false,
             sort: ModrinthSort::Downloads,
             offset: 0,
             limit: 20,

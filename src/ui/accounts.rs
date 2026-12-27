@@ -146,27 +146,35 @@ pub fn render_accounts(app: &mut SimpleLauncherApp, ui: &mut egui::Ui) {
                     .show(ui, |ui| {
                         ui.set_width(ui.available_width());
                         ui.horizontal(|ui| {
-                            let (av_rect, _) =
-                                ui.allocate_exact_size(Vec2::splat(34.0), egui::Sense::hover());
-                            ui.painter().rect_filled(
-                                av_rect,
-                                Rounding::same(6.0),
-                                Palette::BG_ELEVATED,
-                            );
-                            let ch = acc
-                                .username
-                                .chars()
-                                .next()
-                                .unwrap_or('?')
-                                .to_uppercase()
-                                .to_string();
-                            ui.painter().text(
-                                av_rect.center(),
-                                egui::Align2::CENTER_CENTER,
-                                ch,
-                                egui::FontId::proportional(15.0),
-                                Palette::TEXT_PRIMARY,
-                            );
+                            if let Some(tex) = app.ensure_account_avatar(ui.ctx(), acc) {
+                                ui.add(
+                                    egui::Image::new(&tex)
+                                        .fit_to_exact_size(Vec2::splat(34.0))
+                                        .rounding(Rounding::same(6.0)),
+                                );
+                            } else {
+                                let (av_rect, _) =
+                                    ui.allocate_exact_size(Vec2::splat(34.0), egui::Sense::hover());
+                                ui.painter().rect_filled(
+                                    av_rect,
+                                    Rounding::same(6.0),
+                                    Palette::BG_ELEVATED,
+                                );
+                                let ch = acc
+                                    .username
+                                    .chars()
+                                    .next()
+                                    .unwrap_or('?')
+                                    .to_uppercase()
+                                    .to_string();
+                                ui.painter().text(
+                                    av_rect.center(),
+                                    egui::Align2::CENTER_CENTER,
+                                    ch,
+                                    egui::FontId::proportional(15.0),
+                                    Palette::TEXT_PRIMARY,
+                                );
+                            }
 
                             ui.vertical(|ui| {
                                 ui.horizontal(|ui| {

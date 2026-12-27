@@ -7,11 +7,11 @@ A clean, fast Minecraft launcher written in Rust for Windows.
 ## Features
 
 - **Isolated Instances** — Vanilla, Fabric, Forge, and NeoForge each get their own `mods/`, `saves/`, `config/`, `resourcepacks/`, and `shaderpacks/` folders.
-- **Modrinth Browser** — Search Modrinth for mods, modpacks, resource packs, and shaders with one-click installation and automatic dependency resolution.
-- **Modpack Import & Custom Icons** — Import local Modrinth `.mrpack` and CurseForge `.zip` modpacks, and upload custom PNG/JPG/WebP/GIF icons for any instance or modpack.
+- **Modrinth-Style Instance View** — Click any instance to manage `Mods`, `Resource Packs`, `Data Packs`, and `Shaders` with pill toggles, inline ad-free Modrinth browsing, `Files`, `Logs`, `Settings` (with custom icon uploads), and a three-dots (`⋮`) quick menu.
+- **Modpack Import & Export** — Import and export both Modrinth `.mrpack` and CurseForge `.zip` modpacks with custom icons.
 - **Automatic Java Runtimes** — Downloads and manages the exact official Mojang Java runtime required per Minecraft version (Java 8 / 17 / 21), with optional custom Java overrides.
-- **Skins (Editor, Stealer & History)** — Upload or paint 64×64 skins with live front/back previews, steal any player's skin by username, apply directly to your Minecraft account, and switch back anytime via Skin History.
-- **Accounts** — Built-in popout Microsoft Account sign-in (with Windows Hello passkeys) and offline local profiles.
+- **3D Skin Selector, Editor & Stealer** — Drag to rotate your Minecraft skin in 3D, paint pixels in the built-in editor, steal any player's skin by username, apply directly to your Minecraft account, and switch saved skins anytime.
+- **Accounts** — Built-in popout Microsoft Account sign-in (with Windows Hello passkeys), quick **Playing as** switcher with pixel-art head avatars, and offline local profiles.
 - **Auto-Updates** — Checks GitHub Releases on startup and updates in place with SHA-256 verification.
 
 ## Download

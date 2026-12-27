@@ -226,10 +226,79 @@ impl Storage {
         let dir = self.instance_dir(instance_id);
         fs::create_dir_all(dir.join("mods"))?;
         fs::create_dir_all(dir.join("resourcepacks"))?;
+        fs::create_dir_all(dir.join("datapacks"))?;
         fs::create_dir_all(dir.join("shaderpacks"))?;
         fs::create_dir_all(dir.join("saves"))?;
         fs::create_dir_all(dir.join("config"))?;
         Ok(dir)
+    }
+
+    /// Scans resourcepacks, datapacks, or shaderpacks in an instance folder.
+    pub fn scan_instance_pack_files(&self, instance_id: &str, subdir: &str) -> Vec<InstalledMod> {
+        let dir = self.instance_dir(instance_id).join(subdir);
+        let Ok(entries) = fs::read_dir(&dir) else {
+            return Vec::new();
+        };
+        let mut items = Vec::new();
+        for entry in entries.filter_map(|e| e.ok()) {
+            let path = entry.path();
+            if !path.is_file() {
+                continue;
+            }
+            let file_name = entry.file_name().to_string_lossy().to_string();
+            let lower = file_name.to_ascii_lowercase();
+            let enabled = if lower.ends_with(".zip") || lower.ends_with(".jar") {
+                true
+            } else if lower.ends_with(".zip.disabled") || lower.ends_with(".jar.disabled") {
+                false
+            } else {
+                continue;
+            };
+            let file_size = entry.metadata().map(|m| m.len()).unwrap_or(0);
+            let display_name = file_name
+                .trim_end_matches(".disabled")
+                .trim_end_matches(".zip")
+                .trim_end_matches(".jar")
+                .to_string();
+            items.push(InstalledMod {
+                file_name,
+                path,
+                enabled,
+                display_name,
+                mod_id: None,
+                version: None,
+                description: None,
+                authors: Vec::new(),
+                file_size,
+            });
+        }
+        items.sort_by(|a, b| {
+            a.display_name
+                .to_ascii_lowercase()
+                .cmp(&b.display_name.to_ascii_lowercase())
+        });
+        items
+    }
+
+    /// Duplicates an entire instance folder to a brand-new instance ID.
+    pub fn duplicate_instance_files(&self, src_id: &str, dst_id: &str) -> Result<()> {
+        let src = self.instance_dir(src_id);
+        let dst = self.instance_dir(dst_id);
+        copy_dir_recursive(&src, &dst)
+    }
+
+    pub fn account_avatar_path(&self, account_id: &str) -> PathBuf {
+        self.skins_dir().join(format!("avatar_{}.png", account_id))
+    }
+
+    pub fn save_account_avatar(&self, account_id: &str, skin_png: &[u8]) -> Result<()> {
+        fs::create_dir_all(self.skins_dir())?;
+        let rgba = crate::api::skins::decode_skin_to_64x64_rgba(skin_png)?;
+        let (w, h, head) = crate::api::skins::render_head_avatar_8x8(&rgba);
+        let img = image::RgbaImage::from_raw(w as u32, h as u32, head)
+            .context("Failed building avatar image")?;
+        img.save_with_format(self.account_avatar_path(account_id), image::ImageFormat::Png)?;
+        Ok(())
     }
 
     pub fn delete_instance_files(&self, instance_id: &str) -> Result<()> {
@@ -386,6 +455,24 @@ mod icon_tests {
         assert!(!saved.exists());
         let _ = fs::remove_dir_all(&tmp);
     }
+}
+
+fn copy_dir_recursive(src: &Path, dst: &Path) -> Result<()> {
+    fs::create_dir_all(dst)?;
+    if !src.is_dir() {
+        return Ok(());
+    }
+    for entry in fs::read_dir(src)? {
+        let entry = entry?;
+        let p = entry.path();
+        let target = dst.join(entry.file_name());
+        if p.is_dir() {
+            copy_dir_recursive(&p, &target)?;
+        } else if p.is_file() {
+            fs::copy(&p, &target)?;
+        }
+    }
+    Ok(())
 }
 
 #[derive(Default)]

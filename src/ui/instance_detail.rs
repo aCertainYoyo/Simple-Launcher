@@ -1,10 +1,32 @@
-use crate::app::{ActiveTab, InstanceDetailTab, SimpleLauncherApp};
-use crate::models::LoaderType;
-use crate::storage::Storage;
-use crate::ui::theme::{
-    danger_button, green_button, loader_color, panel_card, row_card, tag_badge, Palette,
+use crate::api::export::ExportFormat;
+use crate::app::{ActiveTab, ContentSort, InstanceDetailTab, SimpleLauncherApp};
+use crate::models::{
+    format_downloads, InstalledMod, Instance, LoaderType, ModrinthProjectType, ModrinthSearchHit,
+    ModrinthSort,
 };
-use eframe::egui::{self, Color32, Rounding, Stroke, Vec2};
+use crate::storage::Storage;
+use crate::ui::modrinth::render_versions_modal;
+use crate::ui::theme::{
+    danger_button, green_button, loader_color, panel_card, pill_toggle, row_card, tag_badge,
+    Palette,
+};
+use eframe::egui::{self, Color32, Margin, Pos2, Rounding, Stroke, Vec2};
+
+const INLINE_MOD_CATEGORIES: &[(&str, &str)] = &[
+    ("optimization", "Optimization"),
+    ("adventure", "Adventure"),
+    ("decoration", "Decoration"),
+    ("economy", "Economy"),
+    ("equipment", "Equipment"),
+    ("food", "Food"),
+    ("game-mechanics", "Game Mechanics"),
+    ("library", "Library"),
+    ("magic", "Magic"),
+    ("storage", "Storage"),
+    ("technology", "Technology"),
+    ("utility", "Utility"),
+    ("worldgen", "Worldgen"),
+];
 
 pub fn render_instance_detail(app: &mut SimpleLauncherApp, ui: &mut egui::Ui, instance_id: &str) {
     let Some(idx) = app.instances.iter().position(|i| i.id == instance_id) else {
@@ -12,221 +34,532 @@ pub fn render_instance_detail(app: &mut SimpleLauncherApp, ui: &mut egui::Ui, in
         return;
     };
 
-    let inst_snapshot = app.instances[idx].clone();
+    let inst = app.instances[idx].clone();
+
+    if app.detail_tab == InstanceDetailTab::AddContent {
+        render_inline_add_content(app, ui, &inst);
+        if app.modrinth_inspect_hit.is_some() {
+            render_versions_modal(app, ui.ctx());
+        }
+        render_export_and_rename_modals(app, ui.ctx());
+        return;
+    }
+
     let is_running = app.running_instance_id.as_deref() == Some(instance_id);
-    let accent =
-        Palette::INSTANCE_COLORS[inst_snapshot.icon_color_idx % Palette::INSTANCE_COLORS.len()];
+    let accent = Palette::INSTANCE_COLORS[inst.icon_color_idx % Palette::INSTANCE_COLORS.len()];
+
+    // ---- Modrinth-style Top Instance Header ----
+    let mut open_settings = false;
+    let mut open_rename = false;
+    let mut edit_icon = false;
+    let mut open_folder = false;
+    let mut duplicate_inst = false;
+    let mut open_export = false;
+    let mut request_delete = false;
+    let mut go_home = false;
 
     ui.horizontal(|ui| {
-        if ui.button("← Instances").clicked() {
-            app.active_tab = ActiveTab::Home;
+        // Back arrow button
+        let back_btn = egui::Button::new(
+            egui::RichText::new("←")
+                .size(16.0)
+                .color(Palette::TEXT_PRIMARY),
+        )
+        .fill(Palette::BG_ELEVATED)
+        .stroke(Stroke::new(1.0_f32, Palette::BORDER))
+        .rounding(Rounding::same(16.0))
+        .min_size(Vec2::splat(32.0));
+        if ui.add(back_btn).on_hover_text("Back to Instances").clicked() {
+            go_home = true;
         }
-    });
-    ui.add_space(6.0);
 
-    panel_card().show(ui, |ui| {
-        ui.set_width(ui.available_width());
-        let mut pick_icon_clicked = false;
-        ui.horizontal(|ui| {
-            let icon_size = Vec2::splat(46.0);
-            let icon_resp = if let Some(tex) = app.ensure_instance_icon(ui.ctx(), &inst_snapshot) {
-                ui.add(
-                    egui::Image::new(&tex)
-                        .fit_to_exact_size(icon_size)
-                        .rounding(Rounding::same(8.0))
-                        .sense(egui::Sense::click()),
-                )
-            } else {
-                let (icon_rect, resp) = ui.allocate_exact_size(icon_size, egui::Sense::click());
-                let bg = Color32::from_rgba_unmultiplied(accent.r(), accent.g(), accent.b(), 34);
-                ui.painter().rect_filled(icon_rect, Rounding::same(8.0), bg);
-                ui.painter()
-                    .rect_stroke(icon_rect, Rounding::same(8.0), Stroke::new(1.0_f32, accent));
-                let letter = inst_snapshot
-                    .name
-                    .chars()
-                    .next()
-                    .unwrap_or('M')
-                    .to_uppercase()
-                    .to_string();
-                ui.painter().text(
-                    icon_rect.center(),
-                    egui::Align2::CENTER_CENTER,
-                    letter,
-                    egui::FontId::proportional(20.0),
-                    accent,
-                );
-                resp
-            };
-            if icon_resp
-                .on_hover_text("Click to upload a custom icon")
-                .clicked()
-            {
-                pick_icon_clicked = true;
-            }
+        ui.add_space(4.0);
 
-            ui.vertical(|ui| {
+        // 48x48 rounded instance icon
+        let icon_size = Vec2::splat(48.0);
+        let icon_resp = if let Some(tex) = app.ensure_instance_icon(ui.ctx(), &inst) {
+            ui.add(
+                egui::Image::new(&tex)
+                    .fit_to_exact_size(icon_size)
+                    .rounding(Rounding::same(10.0))
+                    .sense(egui::Sense::click()),
+            )
+        } else {
+            let (icon_rect, resp) = ui.allocate_exact_size(icon_size, egui::Sense::click());
+            let bg = Color32::from_rgba_unmultiplied(accent.r(), accent.g(), accent.b(), 34);
+            ui.painter().rect_filled(icon_rect, Rounding::same(10.0), bg);
+            ui.painter()
+                .rect_stroke(icon_rect, Rounding::same(10.0), Stroke::new(1.0_f32, accent));
+            let letter = inst
+                .name
+                .chars()
+                .next()
+                .unwrap_or('M')
+                .to_uppercase()
+                .to_string();
+            ui.painter().text(
+                icon_rect.center(),
+                egui::Align2::CENTER_CENTER,
+                letter,
+                egui::FontId::proportional(22.0),
+                accent,
+            );
+            resp
+        };
+        if icon_resp.on_hover_text("Click to change icon").clicked() {
+            edit_icon = true;
+        }
+
+        ui.add_space(4.0);
+
+        // Title + Modrinth metadata subtitle
+        ui.vertical(|ui| {
+            ui.spacing_mut().item_spacing.y = 3.0;
+            ui.label(
+                egui::RichText::new(&inst.name)
+                    .size(20.0)
+                    .strong()
+                    .color(Palette::TEXT_PRIMARY),
+            );
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 8.0;
                 ui.label(
-                    egui::RichText::new(&inst_snapshot.name)
-                        .size(18.0)
-                        .strong()
-                        .color(Palette::TEXT_PRIMARY),
+                    egui::RichText::new(format!(
+                        "{} {}",
+                        inst.loader.display_name(),
+                        inst.mc_version
+                    ))
+                    .size(12.5)
+                    .color(Palette::TEXT_SECONDARY),
                 );
-                ui.horizontal(|ui| {
-                    tag_badge(
-                        ui,
-                        inst_snapshot.loader.display_name(),
-                        loader_color(inst_snapshot.loader),
-                    );
+                ui.label(
+                    egui::RichText::new(format!("·  {}", inst.format_play_time()))
+                        .size(12.5)
+                        .color(Palette::TEXT_MUTED),
+                );
+                if inst.last_played.is_some() {
                     ui.label(
-                        egui::RichText::new(format!("Minecraft {}", inst_snapshot.mc_version))
+                        egui::RichText::new(format!("·  Last played {}", inst.format_last_played()))
                             .size(12.5)
-                            .color(Palette::TEXT_SECONDARY),
-                    );
-                    if let Some(ref lv) = inst_snapshot.loader_version {
-                        ui.label(
-                            egui::RichText::new(format!("·  {}", lv))
-                                .size(12.0)
-                                .color(Palette::TEXT_MUTED),
-                        );
-                    }
-                    ui.label(
-                        egui::RichText::new(format!("·  {}", inst_snapshot.format_play_time()))
-                            .size(12.0)
                             .color(Palette::TEXT_MUTED),
                     );
-                });
-            });
-
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if is_running {
-                    if danger_button(ui, "Stop").clicked() {
-                        app.stop_running_game();
-                    }
-                } else if ui
-                    .add_enabled(
-                        !app.progress.active && app.running_instance_id.is_none(),
-                        egui::Button::new(
-                            egui::RichText::new("Play")
-                                .size(14.0)
-                                .strong()
-                                .color(Color32::WHITE),
-                        )
-                        .fill(Palette::GREEN)
-                        .stroke(Stroke::new(1.0_f32, Palette::GREEN_BRIGHT))
-                        .min_size(Vec2::new(84.0, 32.0)),
-                    )
-                    .clicked()
-                {
-                    app.launch_instance(instance_id);
-                }
-
-                if ui.button("Open Folder").clicked() {
-                    if let Ok(dir) = app.storage.ensure_instance_dirs(instance_id) {
-                        let _ = open::that(dir);
-                    }
                 }
             });
         });
-        if pick_icon_clicked {
-            app.pick_custom_icon_for_instance(instance_id);
-        }
-    });
 
-    ui.add_space(8.0);
+        // Right-aligned Play + Settings gear + Three-dots menu
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.spacing_mut().item_spacing.x = 6.0;
 
-    ui.horizontal(|ui| {
-        for (tab, label) in [
-            (
-                InstanceDetailTab::Mods,
-                format!("Mods ({})", app.detail_mods.len()),
-            ),
-            (InstanceDetailTab::Settings, "Settings".to_string()),
-        ] {
-            let active = app.detail_tab == tab;
-            let btn = egui::Button::new(egui::RichText::new(label).color(if active {
-                Color32::WHITE
+            // Three-dots (⋮) dropdown menu
+            ui.menu_button(
+                egui::RichText::new("⋮")
+                    .size(18.0)
+                    .strong()
+                    .color(Palette::TEXT_PRIMARY),
+                |ui| {
+                    ui.set_min_width(175.0);
+                    if ui.button("Edit / Rename").clicked() {
+                        open_rename = true;
+                        ui.close_menu();
+                    }
+                    if ui.button("Settings").clicked() {
+                        open_settings = true;
+                        ui.close_menu();
+                    }
+                    if ui.button("Edit icon").clicked() {
+                        edit_icon = true;
+                        ui.close_menu();
+                    }
+                    if ui.button("Open folder").clicked() {
+                        open_folder = true;
+                        ui.close_menu();
+                    }
+                    if ui.button("Duplicate").clicked() {
+                        duplicate_inst = true;
+                        ui.close_menu();
+                    }
+                    if ui.button("Export modpack...").clicked() {
+                        open_export = true;
+                        ui.close_menu();
+                    }
+                    ui.separator();
+                    if ui
+                        .button(egui::RichText::new("Delete").color(Palette::DANGER))
+                        .clicked()
+                    {
+                        request_delete = true;
+                        ui.close_menu();
+                    }
+                },
+            );
+
+            // Gear / Settings icon button
+            let gear_active = app.detail_tab == InstanceDetailTab::Settings;
+            let gear_btn = egui::Button::new(
+                egui::RichText::new("⚙")
+                    .size(16.0)
+                    .color(if gear_active {
+                        Palette::GREEN_BRIGHT
+                    } else {
+                        Palette::TEXT_PRIMARY
+                    }),
+            )
+            .fill(if gear_active {
+                Palette::GREEN_BG
             } else {
-                Palette::TEXT_SECONDARY
-            }))
-            .fill(if active {
                 Palette::BG_ELEVATED
-            } else {
-                Color32::TRANSPARENT
             })
             .stroke(Stroke::new(
                 1.0_f32,
-                if active {
-                    Palette::BORDER_HOVER
+                if gear_active {
+                    Palette::GREEN
                 } else {
-                    Color32::TRANSPARENT
+                    Palette::BORDER
                 },
-            ));
-            if ui.add(btn).clicked() {
-                app.detail_tab = tab;
+            ))
+            .rounding(Rounding::same(16.0))
+            .min_size(Vec2::splat(34.0));
+            if ui.add(gear_btn).on_hover_text("Instance Settings").clicked() {
+                open_settings = true;
             }
-        }
+
+            // Primary Play / Stop pill button
+            if is_running {
+                if ui
+                    .add(
+                        egui::Button::new(
+                            egui::RichText::new("■  Stop")
+                                .size(13.5)
+                                .strong()
+                                .color(Palette::DANGER),
+                        )
+                        .fill(Palette::DANGER_BG)
+                        .stroke(Stroke::new(1.0_f32, Palette::DANGER))
+                        .rounding(Rounding::same(10.0))
+                        .min_size(Vec2::new(88.0, 34.0)),
+                    )
+                    .clicked()
+                {
+                    app.stop_running_game();
+                }
+            } else if ui
+                .add_enabled(
+                    !app.progress.active && app.running_instance_id.is_none(),
+                    egui::Button::new(
+                        egui::RichText::new("▶  Play")
+                            .size(13.5)
+                            .strong()
+                            .color(Color32::WHITE),
+                    )
+                    .fill(Palette::GREEN)
+                    .stroke(Stroke::new(1.0_f32, Palette::GREEN_BRIGHT))
+                    .rounding(Rounding::same(10.0))
+                    .min_size(Vec2::new(88.0, 34.0)),
+                )
+                .clicked()
+            {
+                app.launch_instance(instance_id);
+            }
+        });
     });
 
-    ui.add_space(8.0);
-
-    match app.detail_tab {
-        InstanceDetailTab::Mods => render_mods_tab(app, ui, &inst_snapshot),
-        InstanceDetailTab::Settings => render_instance_settings_tab(app, ui, idx),
+    if go_home {
+        app.active_tab = ActiveTab::Home;
+        return;
     }
-}
+    if open_settings {
+        app.detail_tab = InstanceDetailTab::Settings;
+    }
+    if open_rename {
+        app.open_rename_modal(&inst.id);
+    }
+    if edit_icon {
+        app.pick_custom_icon_for_instance(&inst.id);
+    }
+    if open_folder {
+        if let Ok(dir) = app.storage.ensure_instance_dirs(&inst.id) {
+            let _ = open::that(dir);
+        }
+    }
+    if duplicate_inst {
+        app.duplicate_instance(&inst.id);
+    }
+    if open_export {
+        app.open_export_modal(&inst.id, ExportFormat::ModrinthMrpack);
+    }
+    if request_delete {
+        app.confirm_delete_instance_id = Some(inst.id.clone());
+        app.detail_tab = InstanceDetailTab::Settings;
+    }
 
-fn render_mods_tab(app: &mut SimpleLauncherApp, ui: &mut egui::Ui, inst: &crate::models::Instance) {
+    ui.add_space(12.0);
+
+    // ---- Main Modrinth-style Pill Tab Bar (Content | Files | Logs | Settings) ----
     ui.horizontal(|ui| {
-        ui.add_sized(
-            [240.0, 28.0],
-            egui::TextEdit::singleline(&mut app.detail_mod_search)
-                .hint_text("Filter installed mods..."),
-        );
-
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if green_button(ui, "+ Add Mods").clicked() {
-                app.open_modrinth_for_instance(&inst.id);
-            }
-            if ui.button("Add Local .jar").clicked() {
-                if let Some(files) = rfd::FileDialog::new()
-                    .add_filter("Minecraft Mod JAR", &["jar"])
-                    .pick_files()
-                {
-                    if let Ok(inst_dir) = app.storage.ensure_instance_dirs(&inst.id) {
-                        let mods_dir = inst_dir.join("mods");
-                        let mut copied = 0;
-                        for f in files {
-                            if let Some(name) = f.file_name() {
-                                if std::fs::copy(&f, mods_dir.join(name)).is_ok() {
-                                    copied += 1;
-                                }
-                            }
-                        }
-                        app.detail_mods = app.storage.scan_instance_mods(&inst.id);
-                        app.push_toast(format!("Added {} mod(s).", copied), false);
+        egui::Frame::none()
+            .fill(Palette::BG_SURFACE)
+            .stroke(Stroke::new(1.0_f32, Palette::BORDER))
+            .rounding(Rounding::same(20.0))
+            .inner_margin(Margin::symmetric(4.0, 4.0))
+            .show(ui, |ui| {
+                ui.spacing_mut().item_spacing.x = 4.0;
+                for (tab, label) in [
+                    (InstanceDetailTab::Content, "Content"),
+                    (InstanceDetailTab::Files, "Files"),
+                    (InstanceDetailTab::Logs, "Logs"),
+                    (InstanceDetailTab::Settings, "Settings"),
+                ] {
+                    let active = app.detail_tab == tab;
+                    let btn = egui::Button::new(
+                        egui::RichText::new(label)
+                            .size(13.0)
+                            .strong()
+                            .color(if active {
+                                Palette::GREEN_BRIGHT
+                            } else {
+                                Palette::TEXT_SECONDARY
+                            }),
+                    )
+                    .fill(if active {
+                        Palette::GREEN_BG
+                    } else {
+                        Color32::TRANSPARENT
+                    })
+                    .stroke(Stroke::new(
+                        1.0_f32,
+                        if active {
+                            Color32::from_rgb(38, 108, 56)
+                        } else {
+                            Color32::TRANSPARENT
+                        },
+                    ))
+                    .rounding(Rounding::same(16.0))
+                    .min_size(Vec2::new(78.0, 28.0));
+                    if ui.add(btn).clicked() {
+                        app.detail_tab = tab;
                     }
                 }
-            }
-            if ui.button("Refresh").clicked() {
-                app.detail_mods = app.storage.scan_instance_mods(&inst.id);
-            }
-            if ui.button("Mods Folder").clicked() {
-                if let Ok(dir) = app.storage.ensure_instance_dirs(&inst.id) {
-                    let _ = open::that(dir.join("mods"));
+            });
+    });
+
+    ui.add_space(12.0);
+
+    match app.detail_tab {
+        InstanceDetailTab::Content => render_content_tab(app, ui, &inst),
+        InstanceDetailTab::Files => render_files_tab(app, ui, &inst),
+        InstanceDetailTab::Logs => render_logs_tab(app, ui),
+        InstanceDetailTab::Settings => render_instance_settings_tab(app, ui, idx),
+        InstanceDetailTab::AddContent => {}
+    }
+
+    render_export_and_rename_modals(app, ui.ctx());
+}
+
+fn render_content_tab(app: &mut SimpleLauncherApp, ui: &mut egui::Ui, inst: &Instance) {
+    // Row 1: Sub-tabs (Mods | Resource Packs | Data Packs | Shaders) + (+ Add content & Export)
+    ui.horizontal(|ui| {
+        egui::Frame::none()
+            .fill(Palette::BG_SURFACE)
+            .stroke(Stroke::new(1.0_f32, Palette::BORDER))
+            .rounding(Rounding::same(8.0))
+            .inner_margin(Margin::symmetric(3.0, 3.0))
+            .show(ui, |ui| {
+                ui.spacing_mut().item_spacing.x = 2.0;
+                for ptype in ModrinthProjectType::instance_content_types() {
+                    let active = app.detail_content_type == ptype;
+                    let btn = egui::Button::new(
+                        egui::RichText::new(ptype.display_name())
+                            .size(12.5)
+                            .color(if active {
+                                Palette::GREEN_BRIGHT
+                            } else {
+                                Palette::TEXT_SECONDARY
+                            }),
+                    )
+                    .fill(if active {
+                        Palette::GREEN_BG
+                    } else {
+                        Color32::TRANSPARENT
+                    })
+                    .stroke(Stroke::NONE)
+                    .rounding(Rounding::same(6.0));
+                    if ui.add(btn).clicked() && !active {
+                        app.detail_content_type = ptype;
+                        app.scan_current_detail_content(&inst.id);
+                    }
                 }
+            });
+
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.spacing_mut().item_spacing.x = 6.0;
+            // Export Modpack button
+            if ui
+                .add(
+                    egui::Button::new(
+                        egui::RichText::new("Export")
+                            .size(12.5)
+                            .strong()
+                            .color(Palette::TEXT_PRIMARY),
+                    )
+                    .fill(Palette::BG_ELEVATED)
+                    .stroke(Stroke::new(1.0_f32, Palette::BORDER))
+                    .rounding(Rounding::same(8.0))
+                    .min_size(Vec2::new(72.0, 30.0)),
+                )
+                .on_hover_text("Export as Modrinth (.mrpack) or CurseForge (.zip)")
+                .clicked()
+            {
+                app.open_export_modal(&inst.id, ExportFormat::ModrinthMrpack);
+            }
+
+            // Primary green "+ Add content" button
+            if ui
+                .add(
+                    egui::Button::new(
+                        egui::RichText::new("+ Add content")
+                            .size(13.0)
+                            .strong()
+                            .color(Color32::WHITE),
+                    )
+                    .fill(Palette::GREEN)
+                    .stroke(Stroke::new(1.0_f32, Palette::GREEN_BRIGHT))
+                    .rounding(Rounding::same(8.0))
+                    .min_size(Vec2::new(118.0, 30.0)),
+                )
+                .clicked()
+            {
+                app.open_inline_add_content(&inst.id, app.detail_content_type);
             }
         });
     });
 
     ui.add_space(8.0);
 
-    if inst.loader == LoaderType::Vanilla {
+    let total_count = app.detail_mods.len();
+    let kind_plural = app.detail_content_type.display_name().to_ascii_lowercase();
+
+    // Row 2: Search input + Sort dropdown + Add Local + Refresh
+    ui.horizontal(|ui| {
+        let search_w = (ui.available_width() - 295.0).max(180.0);
+        ui.add_sized(
+            [search_w, 30.0],
+            egui::TextEdit::singleline(&mut app.detail_mod_search)
+                .hint_text(format!("Search {} {}...", total_count, kind_plural)),
+        );
+
+        egui::ComboBox::from_id_salt("detail_content_sort")
+            .width(105.0)
+            .selected_text(app.detail_content_sort.label())
+            .show_ui(ui, |ui| {
+                for s in [ContentSort::Name, ContentSort::Size, ContentSort::Status] {
+                    ui.selectable_value(&mut app.detail_content_sort, s, s.label());
+                }
+            });
+
+        let add_local_tip = match app.detail_content_type {
+            ModrinthProjectType::Mod => "Add local .jar file(s)",
+            _ => "Add local .zip file(s)",
+        };
+        if ui
+            .add_sized([86.0, 28.0], egui::Button::new("+ Local file"))
+            .on_hover_text(add_local_tip)
+            .clicked()
+        {
+            let exts: &[&str] = match app.detail_content_type {
+                ModrinthProjectType::Mod => &["jar"],
+                _ => &["zip", "jar"],
+            };
+            if let Some(files) = rfd::FileDialog::new()
+                .add_filter("Minecraft Content", exts)
+                .pick_files()
+            {
+                if let Ok(inst_dir) = app.storage.ensure_instance_dirs(&inst.id) {
+                    let target_dir = inst_dir.join(app.detail_content_type.instance_subdir());
+                    let _ = std::fs::create_dir_all(&target_dir);
+                    let mut copied = 0;
+                    for f in files {
+                        if let Some(name) = f.file_name() {
+                            if std::fs::copy(&f, target_dir.join(name)).is_ok() {
+                                copied += 1;
+                            }
+                        }
+                    }
+                    app.scan_current_detail_content(&inst.id);
+                    app.push_toast(format!("Added {} file(s).", copied), false);
+                }
+            }
+        }
+
+        if ui
+            .add_sized([30.0, 28.0], egui::Button::new("↻"))
+            .on_hover_text("Refresh list")
+            .clicked()
+        {
+            app.scan_current_detail_content(&inst.id);
+        }
+    });
+
+    ui.add_space(6.0);
+
+    // Row 3: Compact Modrinth filter chips
+    let disabled_count = app.detail_mods.iter().filter(|m| !m.enabled).count();
+    ui.horizontal(|ui| {
+        let active = app.detail_filter_disabled_only;
+        let btn = egui::Button::new(
+            egui::RichText::new(format!("Disabled ({})", disabled_count))
+                .size(12.0)
+                .color(if active {
+                    Palette::GREEN_BRIGHT
+                } else {
+                    Palette::TEXT_SECONDARY
+                }),
+        )
+        .fill(if active {
+            Palette::GREEN_BG
+        } else {
+            Palette::BG_SURFACE
+        })
+        .stroke(Stroke::new(
+            1.0_f32,
+            if active {
+                Palette::GREEN
+            } else {
+                Palette::BORDER
+            },
+        ))
+        .rounding(Rounding::same(12.0));
+        if ui.add(btn).clicked() {
+            app.detail_filter_disabled_only = !app.detail_filter_disabled_only;
+        }
+
+        if ui
+            .add(
+                egui::Button::new(
+                    egui::RichText::new("Open folder")
+                        .size(12.0)
+                        .color(Palette::TEXT_SECONDARY),
+                )
+                .fill(Palette::BG_SURFACE)
+                .stroke(Stroke::new(1.0_f32, Palette::BORDER))
+                .rounding(Rounding::same(12.0)),
+            )
+            .clicked()
+        {
+            if let Ok(dir) = app.storage.ensure_instance_dirs(&inst.id) {
+                let _ = open::that(dir.join(app.detail_content_type.instance_subdir()));
+            }
+        }
+    });
+
+    ui.add_space(8.0);
+
+    if inst.loader == LoaderType::Vanilla && app.detail_content_type == ModrinthProjectType::Mod {
         row_card().show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.label(
                 egui::RichText::new(
-                    "Vanilla instances do not load mods. Use Fabric, Forge, or NeoForge to run mods.",
+                    "Vanilla instances do not load mods. Create a Fabric, Forge, or NeoForge instance to run mods.",
                 )
                 .color(Palette::WARN),
             );
@@ -234,128 +567,1230 @@ fn render_mods_tab(app: &mut SimpleLauncherApp, ui: &mut egui::Ui, inst: &crate:
         ui.add_space(6.0);
     }
 
+    // Filter + Sort items
     let filter = app.detail_mod_search.trim().to_ascii_lowercase();
-    let mods_snapshot = app.detail_mods.clone();
-    let mut toggle_path = None;
-    let mut delete_path = None;
+    let mut items: Vec<InstalledMod> = app
+        .detail_mods
+        .iter()
+        .filter(|m| {
+            if app.detail_filter_disabled_only && m.enabled {
+                return false;
+            }
+            if !filter.is_empty() {
+                return m.display_name.to_ascii_lowercase().contains(&filter)
+                    || m.file_name.to_ascii_lowercase().contains(&filter)
+                    || m.authors
+                        .iter()
+                        .any(|a| a.to_ascii_lowercase().contains(&filter));
+            }
+            true
+        })
+        .cloned()
+        .collect();
 
-    if mods_snapshot.is_empty() {
+    match app.detail_content_sort {
+        ContentSort::Name => items.sort_by(|a, b| {
+            a.display_name
+                .to_ascii_lowercase()
+                .cmp(&b.display_name.to_ascii_lowercase())
+        }),
+        ContentSort::Size => items.sort_by(|a, b| b.file_size.cmp(&a.file_size)),
+        ContentSort::Status => items.sort_by(|a, b| {
+            b.enabled.cmp(&a.enabled).then_with(|| {
+                a.display_name
+                    .to_ascii_lowercase()
+                    .cmp(&b.display_name.to_ascii_lowercase())
+            })
+        }),
+    }
+
+    if items.is_empty() {
         panel_card().show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.vertical_centered(|ui| {
-                ui.add_space(24.0);
-                ui.label(egui::RichText::new("No mods installed").strong());
+                ui.add_space(28.0);
                 ui.label(
-                    egui::RichText::new("Click '+ Add Mods' to browse Modrinth.")
+                    egui::RichText::new(if total_count == 0 {
+                        format!("No {} installed", kind_plural)
+                    } else {
+                        "No matching items".to_string()
+                    })
+                    .size(15.0)
+                    .strong(),
+                );
+                ui.add_space(4.0);
+                ui.label(
+                    egui::RichText::new("Click '+ Add content' to install directly from Modrinth.")
                         .color(Palette::TEXT_SECONDARY),
                 );
-                ui.add_space(24.0);
+                ui.add_space(12.0);
+                if green_button(ui, "+ Add content").clicked() {
+                    app.open_inline_add_content(&inst.id, app.detail_content_type);
+                }
+                ui.add_space(28.0);
             });
         });
-    } else {
-        egui::ScrollArea::vertical().show(ui, |ui| {
-            for m in &mods_snapshot {
-                if !filter.is_empty()
-                    && !m.display_name.to_ascii_lowercase().contains(&filter)
-                    && !m.file_name.to_ascii_lowercase().contains(&filter)
-                {
-                    continue;
-                }
+        return;
+    }
 
-                row_card().show(ui, |ui| {
-                    ui.set_width(ui.available_width());
+    // ---- Modrinth-style 3-Column Table (Project | Version | Actions) ----
+    let mut toggle_path = None;
+    let mut delete_path = None;
+    let mut reveal_path = None;
+
+    egui::Frame::none()
+        .fill(Palette::BG_SURFACE)
+        .stroke(Stroke::new(1.0_f32, Palette::BORDER))
+        .rounding(Rounding::same(10.0))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            let total_w = ui.available_width();
+            let actions_w = 112.0_f32;
+            let version_w = (total_w * 0.34).clamp(160.0, 320.0);
+            let project_w = (total_w - actions_w - version_w - 32.0).max(160.0);
+
+            // Table header row
+            egui::Frame::none()
+                .fill(Color32::from_rgb(24, 27, 33))
+                .rounding(Rounding {
+                    nw: 10.0,
+                    ne: 10.0,
+                    sw: 0.0,
+                    se: 0.0,
+                })
+                .inner_margin(Margin::symmetric(14.0, 9.0))
+                .show(ui, |ui| {
                     ui.horizontal(|ui| {
-                        let mut enabled = m.enabled;
-                        if ui.checkbox(&mut enabled, "").changed() {
-                            toggle_path = Some(m.path.clone());
-                        }
-
-                        ui.vertical(|ui| {
-                            ui.spacing_mut().item_spacing.y = 1.0;
-                            ui.horizontal(|ui| {
+                        ui.allocate_ui_with_layout(
+                            Vec2::new(project_w, 18.0),
+                            egui::Layout::left_to_right(egui::Align::Center),
+                            |ui| {
                                 ui.label(
-                                    egui::RichText::new(&m.display_name)
+                                    egui::RichText::new("Project")
+                                        .size(12.0)
                                         .strong()
-                                        .color(if m.enabled {
-                                            Palette::TEXT_PRIMARY
-                                        } else {
-                                            Palette::TEXT_MUTED
-                                        }),
+                                        .color(Palette::TEXT_SECONDARY),
                                 );
-                                if let Some(ref ver) = m.version {
-                                    ui.label(
-                                        egui::RichText::new(ver)
-                                            .size(11.5)
-                                            .color(Palette::TEXT_SECONDARY),
-                                    );
-                                }
-                                if !m.enabled {
-                                    tag_badge(ui, "Disabled", Palette::TEXT_MUTED);
-                                }
-                            });
-
-                            let authors_text = if m.authors.is_empty() {
-                                String::new()
-                            } else {
-                                format!("  ·  {}", m.authors.join(", "))
-                            };
-                            ui.label(
-                                egui::RichText::new(format!(
-                                    "{}  ·  {:.1} KB{}",
-                                    m.file_name,
-                                    m.file_size as f64 / 1024.0,
-                                    authors_text
-                                ))
-                                .size(11.0)
-                                .color(Palette::TEXT_MUTED),
-                            );
-                        });
-
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if danger_button(ui, "Remove").clicked() {
-                                delete_path = Some(m.path.clone());
-                            }
-                        });
+                            },
+                        );
+                        ui.allocate_ui_with_layout(
+                            Vec2::new(version_w, 18.0),
+                            egui::Layout::left_to_right(egui::Align::Center),
+                            |ui| {
+                                ui.label(
+                                    egui::RichText::new("Version")
+                                        .size(12.0)
+                                        .strong()
+                                        .color(Palette::TEXT_SECONDARY),
+                                );
+                            },
+                        );
+                        ui.allocate_ui_with_layout(
+                            Vec2::new(actions_w, 18.0),
+                            egui::Layout::right_to_left(egui::Align::Center),
+                            |ui| {
+                                ui.label(
+                                    egui::RichText::new("Actions")
+                                        .size(12.0)
+                                        .strong()
+                                        .color(Palette::TEXT_SECONDARY),
+                                );
+                            },
+                        );
                     });
                 });
-                ui.add_space(5.0);
-            }
+
+            egui::ScrollArea::vertical()
+                .id_salt("content_table_scroll")
+                .show(ui, |ui| {
+                    for (row_i, m) in items.iter().enumerate() {
+                        if row_i > 0 {
+                            let sep_y = ui.cursor().min.y;
+                            let x0 = ui.cursor().min.x;
+                            ui.painter().line_segment(
+                                [Pos2::new(x0, sep_y), Pos2::new(x0 + total_w, sep_y)],
+                                Stroke::new(1.0_f32, Color32::from_rgb(36, 40, 50)),
+                            );
+                        }
+
+                        egui::Frame::none()
+                            .inner_margin(Margin::symmetric(14.0, 9.0))
+                            .show(ui, |ui| {
+                                ui.horizontal(|ui| {
+                                    // Col 1: Project icon + title + author
+                                    ui.allocate_ui_with_layout(
+                                        Vec2::new(project_w, 36.0),
+                                        egui::Layout::left_to_right(egui::Align::Center),
+                                        |ui| {
+                                            let (badge_rect, _) = ui.allocate_exact_size(
+                                                Vec2::splat(34.0),
+                                                egui::Sense::hover(),
+                                            );
+                                            let col_idx = m
+                                                .display_name
+                                                .bytes()
+                                                .fold(0usize, |acc, b| acc.wrapping_add(b as usize))
+                                                % Palette::INSTANCE_COLORS.len();
+                                            let col = if m.enabled {
+                                                Palette::INSTANCE_COLORS[col_idx]
+                                            } else {
+                                                Palette::TEXT_MUTED
+                                            };
+                                            ui.painter().rect_filled(
+                                                badge_rect,
+                                                Rounding::same(7.0),
+                                                Color32::from_rgba_unmultiplied(
+                                                    col.r(),
+                                                    col.g(),
+                                                    col.b(),
+                                                    26,
+                                                ),
+                                            );
+                                            ui.painter().rect_stroke(
+                                                badge_rect,
+                                                Rounding::same(7.0),
+                                                Stroke::new(
+                                                    1.0_f32,
+                                                    Color32::from_rgba_unmultiplied(
+                                                        col.r(),
+                                                        col.g(),
+                                                        col.b(),
+                                                        90,
+                                                    ),
+                                                ),
+                                            );
+                                            let initials: String = m
+                                                .display_name
+                                                .chars()
+                                                .filter(|c| c.is_alphanumeric())
+                                                .take(2)
+                                                .collect::<String>()
+                                                .to_uppercase();
+                                            ui.painter().text(
+                                                badge_rect.center(),
+                                                egui::Align2::CENTER_CENTER,
+                                                if initials.is_empty() { "M" } else { &initials },
+                                                egui::FontId::proportional(12.5),
+                                                col,
+                                            );
+
+                                            ui.vertical(|ui| {
+                                                ui.spacing_mut().item_spacing.y = 1.0;
+                                                ui.add(
+                                                    egui::Label::new(
+                                                        egui::RichText::new(&m.display_name)
+                                                            .size(13.5)
+                                                            .strong()
+                                                            .color(if m.enabled {
+                                                                Palette::TEXT_PRIMARY
+                                                            } else {
+                                                                Palette::TEXT_MUTED
+                                                            }),
+                                                    )
+                                                    .truncate(),
+                                                );
+                                                let sub = if !m.authors.is_empty() {
+                                                    m.authors.join(", ")
+                                                } else {
+                                                    "Local file".to_string()
+                                                };
+                                                ui.add(
+                                                    egui::Label::new(
+                                                        egui::RichText::new(sub)
+                                                            .size(11.5)
+                                                            .color(Palette::TEXT_MUTED),
+                                                    )
+                                                    .truncate(),
+                                                );
+                                            });
+                                        },
+                                    );
+
+                                    // Col 2: Version + filename
+                                    ui.allocate_ui_with_layout(
+                                        Vec2::new(version_w, 36.0),
+                                        egui::Layout::top_down(egui::Align::LEFT),
+                                        |ui| {
+                                            ui.spacing_mut().item_spacing.y = 1.0;
+                                            let ver_label = m.version.clone().unwrap_or_else(|| {
+                                                format!("{:.1} KB", m.file_size as f64 / 1024.0)
+                                            });
+                                            ui.add(
+                                                egui::Label::new(
+                                                    egui::RichText::new(ver_label)
+                                                        .size(12.5)
+                                                        .strong()
+                                                        .color(if m.enabled {
+                                                            Palette::TEXT_PRIMARY
+                                                        } else {
+                                                            Palette::TEXT_MUTED
+                                                        }),
+                                                )
+                                                .truncate(),
+                                            );
+                                            ui.add(
+                                                egui::Label::new(
+                                                    egui::RichText::new(&m.file_name)
+                                                        .size(11.0)
+                                                        .color(Palette::TEXT_MUTED),
+                                                )
+                                                .truncate(),
+                                            );
+                                        },
+                                    );
+
+                                    // Col 3: Pill toggle + Delete + Row ⋮ menu
+                                    ui.allocate_ui_with_layout(
+                                        Vec2::new(actions_w, 36.0),
+                                        egui::Layout::right_to_left(egui::Align::Center),
+                                        |ui| {
+                                            ui.spacing_mut().item_spacing.x = 6.0;
+                                            ui.menu_button(
+                                                egui::RichText::new("⋮")
+                                                    .size(15.0)
+                                                    .color(Palette::TEXT_SECONDARY),
+                                                |ui| {
+                                                    let toggle_lbl = if m.enabled {
+                                                        "Disable"
+                                                    } else {
+                                                        "Enable"
+                                                    };
+                                                    if ui.button(toggle_lbl).clicked() {
+                                                        toggle_path = Some(m.path.clone());
+                                                        ui.close_menu();
+                                                    }
+                                                    if ui.button("Open folder").clicked() {
+                                                        reveal_path = Some(m.path.clone());
+                                                        ui.close_menu();
+                                                    }
+                                                    ui.separator();
+                                                    if ui
+                                                        .button(
+                                                            egui::RichText::new("Delete")
+                                                                .color(Palette::DANGER),
+                                                        )
+                                                        .clicked()
+                                                    {
+                                                        delete_path = Some(m.path.clone());
+                                                        ui.close_menu();
+                                                    }
+                                                },
+                                            );
+
+                                            if ui
+                                                .add(
+                                                    egui::Button::new(
+                                                        egui::RichText::new("✕")
+                                                            .size(12.5)
+                                                            .color(Palette::TEXT_SECONDARY),
+                                                    )
+                                                    .fill(Color32::TRANSPARENT)
+                                                    .stroke(Stroke::NONE)
+                                                    .min_size(Vec2::splat(24.0)),
+                                                )
+                                                .on_hover_text("Delete file")
+                                                .clicked()
+                                            {
+                                                delete_path = Some(m.path.clone());
+                                            }
+
+                                            let mut enabled = m.enabled;
+                                            if pill_toggle(ui, &mut enabled).changed() {
+                                                toggle_path = Some(m.path.clone());
+                                            }
+                                        },
+                                    );
+                                });
+                            });
+                    }
+                });
         });
-    }
 
     if let Some(p) = toggle_path {
         if let Err(e) = Storage::toggle_mod_enabled(&p) {
-            app.push_toast(format!("Failed toggling mod: {}", e), true);
+            app.push_toast(format!("Failed toggling file: {}", e), true);
         } else {
-            app.detail_mods = app.storage.scan_instance_mods(&inst.id);
+            app.scan_current_detail_content(&inst.id);
         }
     }
     if let Some(p) = delete_path {
         if let Err(e) = Storage::delete_mod(&p) {
-            app.push_toast(format!("Failed deleting mod: {}", e), true);
+            app.push_toast(format!("Failed deleting file: {}", e), true);
         } else {
-            app.detail_mods = app.storage.scan_instance_mods(&inst.id);
-            app.push_toast("Mod removed.", false);
+            app.scan_current_detail_content(&inst.id);
+            app.push_toast("Removed file.", false);
         }
     }
+    if let Some(p) = reveal_path {
+        if let Some(parent) = p.parent() {
+            let _ = open::that(parent);
+        }
+    }
+}
+
+/// Modrinth-style inline "Installing content" screen (zero ads).
+fn render_inline_add_content(app: &mut SimpleLauncherApp, ui: &mut egui::Ui, inst: &Instance) {
+    let accent = Palette::INSTANCE_COLORS[inst.icon_color_idx % Palette::INSTANCE_COLORS.len()];
+
+    // Top bar: [←] + Icon + Instance Name + "Fabric 1.21.4 · 26h played · Installing content"
+    ui.horizontal(|ui| {
+        let back_btn = egui::Button::new(
+            egui::RichText::new("←")
+                .size(16.0)
+                .color(Palette::TEXT_PRIMARY),
+        )
+        .fill(Palette::BG_ELEVATED)
+        .stroke(Stroke::new(1.0_f32, Palette::BORDER))
+        .rounding(Rounding::same(16.0))
+        .min_size(Vec2::splat(32.0));
+        if ui.add(back_btn).on_hover_text("Back to Content").clicked() {
+            app.detail_tab = InstanceDetailTab::Content;
+            app.scan_current_detail_content(&inst.id);
+        }
+
+        ui.add_space(4.0);
+
+        let icon_size = Vec2::splat(42.0);
+        if let Some(tex) = app.ensure_instance_icon(ui.ctx(), inst) {
+            ui.add(
+                egui::Image::new(&tex)
+                    .fit_to_exact_size(icon_size)
+                    .rounding(Rounding::same(9.0)),
+            );
+        } else {
+            let (icon_rect, _) = ui.allocate_exact_size(icon_size, egui::Sense::hover());
+            let bg = Color32::from_rgba_unmultiplied(accent.r(), accent.g(), accent.b(), 34);
+            ui.painter().rect_filled(icon_rect, Rounding::same(9.0), bg);
+            ui.painter()
+                .rect_stroke(icon_rect, Rounding::same(9.0), Stroke::new(1.0_f32, accent));
+            let letter = inst
+                .name
+                .chars()
+                .next()
+                .unwrap_or('M')
+                .to_uppercase()
+                .to_string();
+            ui.painter().text(
+                icon_rect.center(),
+                egui::Align2::CENTER_CENTER,
+                letter,
+                egui::FontId::proportional(18.0),
+                accent,
+            );
+        }
+
+        ui.add_space(4.0);
+        ui.vertical(|ui| {
+            ui.spacing_mut().item_spacing.y = 2.0;
+            ui.label(
+                egui::RichText::new(&inst.name)
+                    .size(18.0)
+                    .strong()
+                    .color(Palette::TEXT_PRIMARY),
+            );
+            ui.horizontal(|ui| {
+                ui.label(
+                    egui::RichText::new(format!(
+                        "{} {}  ·  {}  ·  Installing content",
+                        inst.loader.display_name(),
+                        inst.mc_version,
+                        inst.format_play_time()
+                    ))
+                    .size(12.0)
+                    .color(Palette::TEXT_SECONDARY),
+                );
+            });
+        });
+    });
+
+    ui.add_space(10.0);
+
+    // Sub-tabs: Mods | Resource Packs | Data Packs | Shaders
+    let mut trigger_search = false;
+    ui.horizontal(|ui| {
+        egui::Frame::none()
+            .fill(Palette::BG_SURFACE)
+            .stroke(Stroke::new(1.0_f32, Palette::BORDER))
+            .rounding(Rounding::same(8.0))
+            .inner_margin(Margin::symmetric(3.0, 3.0))
+            .show(ui, |ui| {
+                ui.spacing_mut().item_spacing.x = 2.0;
+                for ptype in ModrinthProjectType::instance_content_types() {
+                    let active = app.modrinth_type == ptype;
+                    let btn = egui::Button::new(
+                        egui::RichText::new(ptype.display_name())
+                            .size(12.5)
+                            .color(if active {
+                                Palette::GREEN_BRIGHT
+                            } else {
+                                Palette::TEXT_SECONDARY
+                            }),
+                    )
+                    .fill(if active {
+                        Palette::GREEN_BG
+                    } else {
+                        Color32::TRANSPARENT
+                    })
+                    .stroke(Stroke::NONE)
+                    .rounding(Rounding::same(6.0));
+                    if ui.add(btn).clicked() && !active {
+                        app.modrinth_type = ptype;
+                        app.detail_content_type = ptype;
+                        app.scan_current_detail_content(&inst.id);
+                        trigger_search = true;
+                    }
+                }
+            });
+    });
+
+    ui.add_space(8.0);
+
+    // 2-Column Modrinth Layout: Left Results + Right Clean Filter Panel (ZERO ADS)
+    let filter_rail_w = 228.0_f32;
+    let left_w = (ui.available_width() - filter_rail_w - 14.0).max(360.0);
+
+    let mut install_hit: Option<ModrinthSearchHit> = None;
+    let mut inspect_hit: Option<ModrinthSearchHit> = None;
+    let mut load_more = false;
+
+    ui.horizontal_top(|ui| {
+        // ---- LEFT COLUMN: Search + Results ----
+        ui.vertical(|ui| {
+            ui.set_width(left_w);
+
+            // Search bar + sort dropdown
+            ui.horizontal(|ui| {
+                let sw = (left_w - 208.0).max(160.0);
+                let resp = ui.add_sized(
+                    [sw, 30.0],
+                    egui::TextEdit::singleline(&mut app.modrinth_query).hint_text(format!(
+                        "Search {}...",
+                        app.modrinth_type.display_name().to_ascii_lowercase()
+                    )),
+                );
+                if resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                    trigger_search = true;
+                }
+
+                egui::ComboBox::from_id_salt("inline_modrinth_sort")
+                    .width(115.0)
+                    .selected_text(app.modrinth_sort.display_name())
+                    .show_ui(ui, |ui| {
+                        for s in ModrinthSort::all() {
+                            if ui
+                                .selectable_value(&mut app.modrinth_sort, s, s.display_name())
+                                .changed()
+                            {
+                                trigger_search = true;
+                            }
+                        }
+                    });
+
+                if green_button(ui, "Search").clicked() {
+                    trigger_search = true;
+                }
+            });
+
+            ui.add_space(8.0);
+
+            if let Some(ref err) = app.modrinth_error {
+                row_card().show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.label(egui::RichText::new(err).color(Palette::DANGER));
+                });
+                ui.add_space(6.0);
+            }
+
+            if app.modrinth_loading {
+                ui.horizontal(|ui| {
+                    ui.spinner();
+                    ui.label(
+                        egui::RichText::new("Searching Modrinth...")
+                            .color(Palette::TEXT_SECONDARY),
+                    );
+                });
+            } else {
+                let hits = app.modrinth_hits.clone();
+                egui::ScrollArea::vertical()
+                    .id_salt("inline_modrinth_results")
+                    .show(ui, |ui| {
+                        let mut shown = 0usize;
+                        for hit in &hits {
+                            let is_installed = app.is_modrinth_hit_installed(hit);
+                            if app.inline_hide_installed && is_installed {
+                                continue;
+                            }
+                            shown += 1;
+
+                            if let Some(ref icon_url) = hit.icon_url {
+                                if !icon_url.is_empty() {
+                                    app.ensure_icon_requested(icon_url);
+                                }
+                            }
+
+                            row_card().show(ui, |ui| {
+                                ui.set_width(ui.available_width());
+                                ui.horizontal(|ui| {
+                                    // 54x54 project icon
+                                    let icon_sz = Vec2::splat(54.0);
+                                    let tex_opt = hit
+                                        .icon_url
+                                        .as_ref()
+                                        .and_then(|u| app.icon_textures.get(u));
+                                    if let Some(tex) = tex_opt {
+                                        ui.add(
+                                            egui::Image::new(tex)
+                                                .fit_to_exact_size(icon_sz)
+                                                .rounding(Rounding::same(8.0)),
+                                        );
+                                    } else {
+                                        let (rect, _) =
+                                            ui.allocate_exact_size(icon_sz, egui::Sense::hover());
+                                        ui.painter().rect_filled(
+                                            rect,
+                                            Rounding::same(8.0),
+                                            Palette::BG_ELEVATED,
+                                        );
+                                        let ch = hit
+                                            .title
+                                            .chars()
+                                            .next()
+                                            .unwrap_or('M')
+                                            .to_uppercase()
+                                            .to_string();
+                                        ui.painter().text(
+                                            rect.center(),
+                                            egui::Align2::CENTER_CENTER,
+                                            ch,
+                                            egui::FontId::proportional(20.0),
+                                            Palette::GREEN_BRIGHT,
+                                        );
+                                    }
+
+                                    ui.add_space(6.0);
+
+                                    let info_w = (ui.available_width() - 122.0).max(160.0);
+                                    ui.allocate_ui_with_layout(
+                                        Vec2::new(info_w, 60.0),
+                                        egui::Layout::top_down(egui::Align::LEFT),
+                                        |ui| {
+                                            ui.spacing_mut().item_spacing.y = 3.0;
+                                            ui.horizontal_wrapped(|ui| {
+                                                ui.label(
+                                                    egui::RichText::new(&hit.title)
+                                                        .size(14.5)
+                                                        .strong()
+                                                        .color(Palette::TEXT_PRIMARY),
+                                                );
+                                                if !hit.author.is_empty() {
+                                                    ui.label(
+                                                        egui::RichText::new(format!(
+                                                            "by {}",
+                                                            hit.author
+                                                        ))
+                                                        .size(11.5)
+                                                        .color(Palette::TEXT_MUTED),
+                                                    );
+                                                }
+                                            });
+                                            ui.add(
+                                                egui::Label::new(
+                                                    egui::RichText::new(&hit.description)
+                                                        .size(12.0)
+                                                        .color(Palette::TEXT_SECONDARY),
+                                                )
+                                                .truncate(),
+                                            );
+                                            ui.horizontal_wrapped(|ui| {
+                                                ui.spacing_mut().item_spacing.x = 5.0;
+                                                for cat in hit.display_categories.iter().take(4) {
+                                                    let col = LoaderType::from_modrinth_slug(cat)
+                                                        .map(loader_color)
+                                                        .unwrap_or(Palette::TEXT_SECONDARY);
+                                                    tag_badge(ui, cat, col);
+                                                }
+                                            });
+                                        },
+                                    );
+
+                                    ui.with_layout(
+                                        egui::Layout::right_to_left(egui::Align::Center),
+                                        |ui| {
+                                            ui.vertical(|ui| {
+                                                ui.spacing_mut().item_spacing.y = 4.0;
+                                                let installing = app
+                                                    .installing_modrinth_ids
+                                                    .contains(&hit.project_id);
+
+                                                if is_installed && !installing {
+                                                    let installed_btn = egui::Button::new(
+                                                        egui::RichText::new("✓ Installed")
+                                                            .size(12.5)
+                                                            .strong()
+                                                            .color(Palette::GREEN_BRIGHT),
+                                                    )
+                                                    .fill(Palette::GREEN_BG)
+                                                    .stroke(Stroke::new(
+                                                        1.0_f32,
+                                                        Color32::from_rgb(38, 108, 56),
+                                                    ))
+                                                    .rounding(Rounding::same(7.0))
+                                                    .min_size(Vec2::new(98.0, 28.0));
+                                                    if ui
+                                                        .add(installed_btn)
+                                                        .on_hover_text(
+                                                            "Already installed — click to inspect versions",
+                                                        )
+                                                        .clicked()
+                                                    {
+                                                        inspect_hit = Some(hit.clone());
+                                                    }
+                                                } else {
+                                                    let lbl = if installing {
+                                                        "Installing..."
+                                                    } else {
+                                                        "Install"
+                                                    };
+                                                    let btn = egui::Button::new(
+                                                        egui::RichText::new(lbl)
+                                                            .size(12.5)
+                                                            .strong()
+                                                            .color(Color32::WHITE),
+                                                    )
+                                                    .fill(Palette::GREEN)
+                                                    .stroke(Stroke::new(
+                                                        1.0_f32,
+                                                        Palette::GREEN_BRIGHT,
+                                                    ))
+                                                    .rounding(Rounding::same(7.0))
+                                                    .min_size(Vec2::new(98.0, 28.0));
+                                                    if ui.add_enabled(!installing, btn).clicked() {
+                                                        install_hit = Some(hit.clone());
+                                                    }
+                                                }
+
+                                                ui.horizontal(|ui| {
+                                                    ui.label(
+                                                        egui::RichText::new(format!(
+                                                            "↓ {}",
+                                                            format_downloads(hit.downloads)
+                                                        ))
+                                                        .size(11.0)
+                                                        .color(Palette::TEXT_MUTED),
+                                                    );
+                                                    if ui.small_button("Versions").clicked() {
+                                                        inspect_hit = Some(hit.clone());
+                                                    }
+                                                });
+                                            });
+                                        },
+                                    );
+                                });
+                            });
+                            ui.add_space(6.0);
+                        }
+
+                        if shown == 0 {
+                            panel_card().show(ui, |ui| {
+                                ui.set_width(ui.available_width());
+                                ui.vertical_centered(|ui| {
+                                    ui.add_space(24.0);
+                                    ui.label(
+                                        egui::RichText::new("No matching results")
+                                            .strong()
+                                            .color(Palette::TEXT_PRIMARY),
+                                    );
+                                    ui.add_space(24.0);
+                                });
+                            });
+                        }
+
+                        if (app.modrinth_hits.len() as u32) < app.modrinth_total_hits {
+                            ui.add_space(4.0);
+                            ui.vertical_centered(|ui| {
+                                if ui.button("Load More").clicked() {
+                                    load_more = true;
+                                }
+                            });
+                            ui.add_space(10.0);
+                        }
+                    });
+            }
+        });
+
+        ui.add_space(10.0);
+
+        // ---- RIGHT COLUMN: Modrinth-style Clean Filter Sidebar (ZERO ADS!) ----
+        egui::Frame::none()
+            .fill(Palette::BG_SURFACE)
+            .stroke(Stroke::new(1.0_f32, Palette::BORDER))
+            .rounding(Rounding::same(10.0))
+            .inner_margin(Margin::same(12.0))
+            .show(ui, |ui| {
+                ui.set_width(filter_rail_w - 24.0);
+                egui::ScrollArea::vertical()
+                    .id_salt("inline_filter_rail")
+                    .show(ui, |ui| {
+                        // Hide already installed toggle
+                        ui.horizontal(|ui| {
+                            ui.label(
+                                egui::RichText::new("Hide already installed")
+                                    .size(12.5)
+                                    .strong()
+                                    .color(Palette::TEXT_PRIMARY),
+                            );
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    pill_toggle(ui, &mut app.inline_hide_installed);
+                                },
+                            );
+                        });
+
+                        ui.add_space(12.0);
+
+                        // Game version (locked green pill + Unlock)
+                        ui.label(
+                            egui::RichText::new("Game version")
+                                .size(12.5)
+                                .strong()
+                                .color(Palette::TEXT_PRIMARY),
+                        );
+                        ui.add_space(4.0);
+                        if !app.inline_unlock_version {
+                            ui.horizontal(|ui| {
+                                tag_badge(
+                                    ui,
+                                    &format!("🔒 {}", inst.mc_version),
+                                    Palette::GREEN_BRIGHT,
+                                );
+                                if ui.small_button("Unlock").clicked() {
+                                    app.inline_unlock_version = true;
+                                }
+                            });
+                        } else {
+                            let ver_txt = if app.modrinth_mc_version_filter.is_empty() {
+                                "Any Version".to_string()
+                            } else {
+                                app.modrinth_mc_version_filter.clone()
+                            };
+                            ui.horizontal(|ui| {
+                                egui::ComboBox::from_id_salt("inline_mc_ver_combo")
+                                    .width(120.0)
+                                    .selected_text(ver_txt)
+                                    .show_ui(ui, |ui| {
+                                        if ui
+                                            .selectable_value(
+                                                &mut app.modrinth_mc_version_filter,
+                                                String::new(),
+                                                "Any Version",
+                                            )
+                                            .changed()
+                                        {
+                                            trigger_search = true;
+                                        }
+                                        for v in app
+                                            .mc_versions
+                                            .iter()
+                                            .filter(|v| v.version_type == "release")
+                                            .take(35)
+                                        {
+                                            if ui
+                                                .selectable_value(
+                                                    &mut app.modrinth_mc_version_filter,
+                                                    v.id.clone(),
+                                                    &v.id,
+                                                )
+                                                .changed()
+                                            {
+                                                trigger_search = true;
+                                            }
+                                        }
+                                    });
+                                if ui.small_button("Lock").clicked() {
+                                    app.inline_unlock_version = false;
+                                    app.modrinth_mc_version_filter = inst.mc_version.clone();
+                                    trigger_search = true;
+                                }
+                            });
+                        }
+
+                        // Loader (locked green pill + Unlock, shown for Mods)
+                        if app.modrinth_type == ModrinthProjectType::Mod {
+                            ui.add_space(12.0);
+                            ui.label(
+                                egui::RichText::new("Loader")
+                                    .size(12.5)
+                                    .strong()
+                                    .color(Palette::TEXT_PRIMARY),
+                            );
+                            ui.add_space(4.0);
+                            if !app.inline_unlock_loader {
+                                ui.horizontal(|ui| {
+                                    tag_badge(
+                                        ui,
+                                        &format!("🔒 {}", inst.loader.display_name()),
+                                        Palette::GREEN_BRIGHT,
+                                    );
+                                    if ui.small_button("Unlock").clicked() {
+                                        app.inline_unlock_loader = true;
+                                    }
+                                });
+                            } else {
+                                let ltxt = app
+                                    .modrinth_loader_filter
+                                    .map(|l| l.display_name())
+                                    .unwrap_or("Any Loader");
+                                ui.horizontal(|ui| {
+                                    egui::ComboBox::from_id_salt("inline_loader_combo")
+                                        .width(120.0)
+                                        .selected_text(ltxt)
+                                        .show_ui(ui, |ui| {
+                                            if ui
+                                                .selectable_value(
+                                                    &mut app.modrinth_loader_filter,
+                                                    None,
+                                                    "Any Loader",
+                                                )
+                                                .changed()
+                                            {
+                                                trigger_search = true;
+                                            }
+                                            for l in [
+                                                LoaderType::Fabric,
+                                                LoaderType::Forge,
+                                                LoaderType::NeoForge,
+                                            ] {
+                                                if ui
+                                                    .selectable_value(
+                                                        &mut app.modrinth_loader_filter,
+                                                        Some(l),
+                                                        l.display_name(),
+                                                    )
+                                                    .changed()
+                                                {
+                                                    trigger_search = true;
+                                                }
+                                            }
+                                        });
+                                    if ui.small_button("Lock").clicked() {
+                                        app.inline_unlock_loader = false;
+                                        app.modrinth_loader_filter =
+                                            (inst.loader != LoaderType::Vanilla)
+                                                .then_some(inst.loader);
+                                        trigger_search = true;
+                                    }
+                                });
+                            }
+                        }
+
+                        // Environment (Client / Server)
+                        ui.add_space(12.0);
+                        ui.label(
+                            egui::RichText::new("Environment")
+                                .size(12.5)
+                                .strong()
+                                .color(Palette::TEXT_PRIMARY),
+                        );
+                        ui.add_space(4.0);
+                        ui.horizontal(|ui| {
+                            if filter_chip(ui, "Client", app.inline_env_client) {
+                                app.inline_env_client = !app.inline_env_client;
+                                trigger_search = true;
+                            }
+                            if filter_chip(ui, "Server", app.inline_env_server) {
+                                app.inline_env_server = !app.inline_env_server;
+                                trigger_search = true;
+                            }
+                        });
+
+                        // Categories
+                        ui.add_space(12.0);
+                        ui.horizontal(|ui| {
+                            ui.label(
+                                egui::RichText::new("Category")
+                                    .size(12.5)
+                                    .strong()
+                                    .color(Palette::TEXT_PRIMARY),
+                            );
+                            if !app.inline_categories.is_empty() {
+                                ui.with_layout(
+                                    egui::Layout::right_to_left(egui::Align::Center),
+                                    |ui| {
+                                        if ui.small_button("Clear").clicked() {
+                                            app.inline_categories.clear();
+                                            trigger_search = true;
+                                        }
+                                    },
+                                );
+                            }
+                        });
+                        ui.add_space(4.0);
+                        ui.horizontal_wrapped(|ui| {
+                            ui.spacing_mut().item_spacing = Vec2::new(5.0, 5.0);
+                            for &(slug, label) in INLINE_MOD_CATEGORIES {
+                                let selected =
+                                    app.inline_categories.iter().any(|c| c == slug);
+                                if filter_chip(ui, label, selected) {
+                                    if selected {
+                                        app.inline_categories.retain(|c| c != slug);
+                                    } else {
+                                        app.inline_categories.push(slug.to_string());
+                                    }
+                                    trigger_search = true;
+                                }
+                            }
+                        });
+                    });
+            });
+    });
+
+    if trigger_search {
+        app.trigger_inline_content_search(true);
+    }
+    if load_more {
+        app.trigger_inline_content_search(false);
+    }
+    if let Some(hit) = install_hit {
+        app.quick_install_hit(hit);
+    }
+    if let Some(hit) = inspect_hit {
+        app.open_versions_modal(hit);
+    }
+}
+
+fn filter_chip(ui: &mut egui::Ui, label: &str, active: bool) -> bool {
+    let btn = egui::Button::new(
+        egui::RichText::new(label)
+            .size(11.5)
+            .color(if active {
+                Palette::GREEN_BRIGHT
+            } else {
+                Palette::TEXT_SECONDARY
+            }),
+    )
+    .fill(if active {
+        Palette::GREEN_BG
+    } else {
+        Palette::BG_ELEVATED
+    })
+    .stroke(Stroke::new(
+        1.0_f32,
+        if active {
+            Palette::GREEN
+        } else {
+            Palette::BORDER
+        },
+    ))
+    .rounding(Rounding::same(6.0));
+    ui.add(btn).clicked()
+}
+
+fn render_files_tab(app: &mut SimpleLauncherApp, ui: &mut egui::Ui, inst: &Instance) {
+    let Ok(inst_dir) = app.storage.ensure_instance_dirs(&inst.id) else {
+        return;
+    };
+
+    panel_card().show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        ui.horizontal(|ui| {
+            ui.label(egui::RichText::new("Instance Files").size(15.0).strong());
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if green_button(ui, "Open Instance Folder").clicked() {
+                    let _ = open::that(&inst_dir);
+                }
+            });
+        });
+        ui.add_space(4.0);
+        ui.label(
+            egui::RichText::new(inst_dir.to_string_lossy().to_string())
+                .monospace()
+                .size(11.5)
+                .color(Palette::TEXT_MUTED),
+        );
+        ui.add_space(10.0);
+
+        let folders = [
+            ("mods", "Mods", "Installed mod .jar files"),
+            ("config", "Configs", "Mod configuration files"),
+            ("resourcepacks", "Resource Packs", "Texture & resource packs"),
+            ("datapacks", "Data Packs", "World data packs"),
+            ("shaderpacks", "Shader Packs", "Iris / OptiFine shader packs"),
+            ("saves", "Saves", "Singleplayer Minecraft worlds"),
+            ("logs", "Logs", "Minecraft latest.log & crash reports"),
+        ];
+
+        for (sub, title, desc) in folders {
+            let p = inst_dir.join(sub);
+            let count = std::fs::read_dir(&p)
+                .map(|rd| rd.count())
+                .unwrap_or(0);
+            row_card().show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.horizontal(|ui| {
+                    ui.vertical(|ui| {
+                        ui.spacing_mut().item_spacing.y = 1.0;
+                        ui.label(egui::RichText::new(title).strong().size(13.5));
+                        ui.label(
+                            egui::RichText::new(format!("{}  ·  {} item(s)", desc, count))
+                                .size(11.5)
+                                .color(Palette::TEXT_MUTED),
+                        );
+                    });
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui.button("Open").clicked() {
+                            let _ = std::fs::create_dir_all(&p);
+                            let _ = open::that(&p);
+                        }
+                    });
+                });
+            });
+            ui.add_space(5.0);
+        }
+    });
+}
+
+fn render_logs_tab(app: &mut SimpleLauncherApp, ui: &mut egui::Ui) {
+    ui.horizontal(|ui| {
+        ui.add_sized(
+            [240.0, 28.0],
+            egui::TextEdit::singleline(&mut app.console_filter).hint_text("Filter logs..."),
+        );
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if ui.button("Clear").clicked() {
+                app.logs.clear();
+            }
+            if ui.button("Copy All").clicked() {
+                let text = app
+                    .logs
+                    .iter()
+                    .map(|l| format!("[{}] {}", l.timestamp, l.message))
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                ui.output_mut(|o| o.copied_text = text);
+                app.push_toast("Copied logs.", false);
+            }
+        });
+    });
+    ui.add_space(6.0);
+
+    egui::Frame::none()
+        .fill(Palette::BG_INPUT)
+        .stroke(Stroke::new(1.0_f32, Palette::BORDER))
+        .rounding(Rounding::same(8.0))
+        .inner_margin(Margin::same(10.0))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            let q = app.console_filter.trim().to_ascii_lowercase();
+            egui::ScrollArea::vertical()
+                .stick_to_bottom(true)
+                .show(ui, |ui| {
+                    for entry in &app.logs {
+                        if !q.is_empty() && !entry.message.to_ascii_lowercase().contains(&q) {
+                            continue;
+                        }
+                        let col = match entry.level {
+                            crate::models::LogLevel::Error => Palette::DANGER,
+                            crate::models::LogLevel::Warn => Palette::WARN,
+                            crate::models::LogLevel::System => Palette::GREEN_BRIGHT,
+                            crate::models::LogLevel::Info => Palette::TEXT_SECONDARY,
+                        };
+                        ui.label(
+                            egui::RichText::new(format!("[{}] {}", entry.timestamp, entry.message))
+                                .monospace()
+                                .size(11.5)
+                                .color(col),
+                        );
+                    }
+                });
+        });
 }
 
 fn render_instance_settings_tab(app: &mut SimpleLauncherApp, ui: &mut egui::Ui, idx: usize) {
     let mut dirty = false;
     let mut delete_confirmed = false;
-    let inst_id = app.instances[idx].id.clone();
+    let inst_snapshot = app.instances[idx].clone();
+    let inst_id = inst_snapshot.id.clone();
+    let accent =
+        Palette::INSTANCE_COLORS[inst_snapshot.icon_color_idx % Palette::INSTANCE_COLORS.len()];
 
     egui::ScrollArea::vertical().show(ui, |ui| {
         panel_card().show(ui, |ui| {
             ui.set_width(ui.available_width());
-            ui.label(egui::RichText::new("General").size(15.0).strong());
-            ui.add_space(6.0);
+            ui.label(egui::RichText::new("General & Icon").size(15.0).strong());
+            ui.add_space(8.0);
+
+            // Prominent icon change row inside Settings
+            let mut upload_icon = false;
+            let mut reset_icon = false;
+            ui.horizontal(|ui| {
+                let icon_size = Vec2::splat(64.0);
+                if let Some(tex) = app.ensure_instance_icon(ui.ctx(), &inst_snapshot) {
+                    ui.add(
+                        egui::Image::new(&tex)
+                            .fit_to_exact_size(icon_size)
+                            .rounding(Rounding::same(10.0)),
+                    );
+                } else {
+                    let (icon_rect, _) = ui.allocate_exact_size(icon_size, egui::Sense::hover());
+                    let bg = Color32::from_rgba_unmultiplied(accent.r(), accent.g(), accent.b(), 34);
+                    ui.painter().rect_filled(icon_rect, Rounding::same(10.0), bg);
+                    ui.painter().rect_stroke(
+                        icon_rect,
+                        Rounding::same(10.0),
+                        Stroke::new(1.0_f32, accent),
+                    );
+                    let letter = inst_snapshot
+                        .name
+                        .chars()
+                        .next()
+                        .unwrap_or('M')
+                        .to_uppercase()
+                        .to_string();
+                    ui.painter().text(
+                        icon_rect.center(),
+                        egui::Align2::CENTER_CENTER,
+                        letter,
+                        egui::FontId::proportional(26.0),
+                        accent,
+                    );
+                }
+
+                ui.add_space(8.0);
+                ui.vertical(|ui| {
+                    ui.label(egui::RichText::new("Instance Icon").strong().size(13.5));
+                    ui.label(
+                        egui::RichText::new("Upload any PNG, JPG, WebP, or GIF image.")
+                            .size(11.5)
+                            .color(Palette::TEXT_MUTED),
+                    );
+                    ui.add_space(4.0);
+                    ui.horizontal(|ui| {
+                        if green_button(ui, "Change Icon...").clicked() {
+                            upload_icon = true;
+                        }
+                        if app.instances[idx].custom_icon.is_some()
+                            && ui.button("Reset to Default").clicked()
+                        {
+                            reset_icon = true;
+                        }
+                    });
+                });
+            });
+            if upload_icon {
+                app.pick_custom_icon_for_instance(&inst_id);
+            }
+            if reset_icon {
+                app.reset_custom_icon_for_instance(&inst_id);
+            }
+
+            ui.add_space(10.0);
 
             ui.horizontal(|ui| {
                 ui.label("Name:");
                 if ui
                     .add_sized(
-                        [300.0, 26.0],
+                        [320.0, 28.0],
                         egui::TextEdit::singleline(&mut app.instances[idx].name),
                     )
                     .changed()
@@ -368,7 +1803,7 @@ fn render_instance_settings_tab(app: &mut SimpleLauncherApp, ui: &mut egui::Ui, 
                 ui.label("Notes:");
                 if ui
                     .add_sized(
-                        [380.0, 26.0],
+                        [400.0, 28.0],
                         egui::TextEdit::singleline(&mut app.instances[idx].notes)
                             .hint_text("Optional notes..."),
                     )
@@ -378,26 +1813,38 @@ fn render_instance_settings_tab(app: &mut SimpleLauncherApp, ui: &mut egui::Ui, 
                 }
             });
 
+            ui.add_space(12.0);
+            ui.separator();
+            ui.add_space(8.0);
+
+            // Export Modpack section right inside Settings too!
+            ui.label(egui::RichText::new("Export Modpack").size(15.0).strong());
+            ui.label(
+                egui::RichText::new(
+                    "Package this instance's mods, configs, resource packs, and shaders to share.",
+                )
+                .size(12.0)
+                .color(Palette::TEXT_SECONDARY),
+            );
             ui.add_space(6.0);
-            let mut upload_icon = false;
-            let mut reset_icon = false;
+            let mut open_mrpack_export = false;
+            let mut open_cf_export = false;
             ui.horizontal(|ui| {
-                ui.label("Icon:");
-                if ui.button("Upload Custom Icon...").clicked() {
-                    upload_icon = true;
+                if green_button(ui, "Export to Modrinth (.mrpack)").clicked() {
+                    open_mrpack_export = true;
                 }
-                if app.instances[idx].custom_icon.is_some() && ui.button("Reset to Default").clicked() {
-                    reset_icon = true;
+                if ui.button("Export to CurseForge (.zip)").clicked() {
+                    open_cf_export = true;
                 }
             });
-            if upload_icon {
-                app.pick_custom_icon_for_instance(&inst_id);
+            if open_mrpack_export {
+                app.open_export_modal(&inst_id, ExportFormat::ModrinthMrpack);
             }
-            if reset_icon {
-                app.reset_custom_icon_for_instance(&inst_id);
+            if open_cf_export {
+                app.open_export_modal(&inst_id, ExportFormat::CurseForgeZip);
             }
 
-            ui.add_space(10.0);
+            ui.add_space(12.0);
             ui.separator();
             ui.add_space(8.0);
 
@@ -405,7 +1852,10 @@ fn render_instance_settings_tab(app: &mut SimpleLauncherApp, ui: &mut egui::Ui, 
             ui.add_space(4.0);
 
             let mut use_custom_ram = app.instances[idx].max_ram_mb.is_some();
-            if ui.checkbox(&mut use_custom_ram, "Override global RAM settings").changed() {
+            if ui
+                .checkbox(&mut use_custom_ram, "Override global RAM settings")
+                .changed()
+            {
                 if use_custom_ram {
                     app.instances[idx].min_ram_mb = Some(app.settings.min_ram_mb);
                     app.instances[idx].max_ram_mb = Some(app.settings.max_ram_mb);
@@ -422,7 +1872,10 @@ fn render_instance_settings_tab(app: &mut SimpleLauncherApp, ui: &mut egui::Ui, 
                     .get_or_insert(app.settings.min_ram_mb);
                 ui.horizontal(|ui| {
                     ui.label("Min RAM (MB):");
-                    if ui.add(egui::Slider::new(min_r, 512..=8192).step_by(256.0)).changed() {
+                    if ui
+                        .add(egui::Slider::new(min_r, 512..=8192).step_by(256.0))
+                        .changed()
+                    {
                         dirty = true;
                     }
                 });
@@ -488,14 +1941,15 @@ fn render_instance_settings_tab(app: &mut SimpleLauncherApp, ui: &mut egui::Ui, 
                         .add_filter("Java Executable", &["exe"])
                         .pick_file()
                     {
-                        app.instances[idx].custom_java_path = Some(p.to_string_lossy().to_string());
+                        app.instances[idx].custom_java_path =
+                            Some(p.to_string_lossy().to_string());
                         dirty = true;
                     }
                 }
             });
 
             ui.add_space(12.0);
-            if green_button(ui, "Save").clicked() {
+            if green_button(ui, "Save Changes").clicked() {
                 dirty = true;
                 app.push_toast("Saved.", false);
             }
@@ -528,5 +1982,239 @@ fn render_instance_settings_tab(app: &mut SimpleLauncherApp, ui: &mut egui::Ui, 
     }
     if delete_confirmed {
         app.delete_instance(&inst_id);
+    }
+}
+
+/// Shared Export Modpack (.mrpack / CurseForge .zip) modal & Rename modal (used from Instance Detail and Home).
+pub fn render_export_and_rename_modals(app: &mut SimpleLauncherApp, ctx: &egui::Context) {
+    // 1. Export Modpack Modal
+    if let Some(inst_id) = app.export_modal_instance_id.clone() {
+        let mut open = true;
+        let mut do_export = false;
+
+        egui::Window::new("Export Modpack")
+            .open(&mut open)
+            .collapsible(false)
+            .resizable(false)
+            .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
+            .fixed_size(Vec2::new(460.0, 415.0))
+            .show(ctx, |ui| {
+                ui.label(
+                    egui::RichText::new("Export Format")
+                        .size(12.0)
+                        .color(Palette::TEXT_SECONDARY),
+                );
+                ui.add_space(4.0);
+                ui.horizontal(|ui| {
+                    for fmt in [ExportFormat::ModrinthMrpack, ExportFormat::CurseForgeZip] {
+                        let active = app.export_options.format == fmt;
+                        let btn = egui::Button::new(
+                            egui::RichText::new(fmt.label())
+                                .size(12.5)
+                                .strong()
+                                .color(if active {
+                                    Palette::GREEN_BRIGHT
+                                } else {
+                                    Palette::TEXT_SECONDARY
+                                }),
+                        )
+                        .fill(if active {
+                            Palette::GREEN_BG
+                        } else {
+                            Palette::BG_ELEVATED
+                        })
+                        .stroke(Stroke::new(
+                            1.0_f32,
+                            if active {
+                                Palette::GREEN
+                            } else {
+                                Palette::BORDER
+                            },
+                        ))
+                        .min_size(Vec2::new(210.0, 32.0));
+                        if ui.add(btn).clicked() {
+                            app.export_options.format = fmt;
+                        }
+                    }
+                });
+
+                ui.add_space(6.0);
+                let hint = match app.export_options.format {
+                    ExportFormat::ModrinthMrpack => {
+                        "Creates a standard .mrpack archive matching Modrinth mods automatically and bundling custom files in overrides/."
+                    }
+                    ExportFormat::CurseForgeZip => {
+                        "Creates a CurseForge-compatible .zip modpack with manifest.json, modlist.html, and bundled overrides/."
+                    }
+                };
+                ui.label(egui::RichText::new(hint).size(11.5).color(Palette::TEXT_MUTED));
+
+                ui.add_space(10.0);
+                ui.horizontal(|ui| {
+                    ui.vertical(|ui| {
+                        ui.label(
+                            egui::RichText::new("Pack Name")
+                                .size(11.5)
+                                .color(Palette::TEXT_SECONDARY),
+                        );
+                        ui.add_sized(
+                            [280.0, 26.0],
+                            egui::TextEdit::singleline(&mut app.export_options.pack_name),
+                        );
+                    });
+                    ui.vertical(|ui| {
+                        ui.label(
+                            egui::RichText::new("Version")
+                                .size(11.5)
+                                .color(Palette::TEXT_SECONDARY),
+                        );
+                        ui.add_sized(
+                            [135.0, 26.0],
+                            egui::TextEdit::singleline(&mut app.export_options.pack_version),
+                        );
+                    });
+                });
+
+                ui.add_space(6.0);
+                ui.horizontal(|ui| {
+                    ui.vertical(|ui| {
+                        ui.label(
+                            egui::RichText::new("Author")
+                                .size(11.5)
+                                .color(Palette::TEXT_SECONDARY),
+                        );
+                        ui.add_sized(
+                            [170.0, 26.0],
+                            egui::TextEdit::singleline(&mut app.export_options.author),
+                        );
+                    });
+                    ui.vertical(|ui| {
+                        ui.label(
+                            egui::RichText::new("Summary (optional)")
+                                .size(11.5)
+                                .color(Palette::TEXT_SECONDARY),
+                        );
+                        ui.add_sized(
+                            [245.0, 26.0],
+                            egui::TextEdit::singleline(&mut app.export_options.summary),
+                        );
+                    });
+                });
+
+                ui.add_space(10.0);
+                ui.label(
+                    egui::RichText::new("Include in Export")
+                        .size(12.0)
+                        .color(Palette::TEXT_SECONDARY),
+                );
+                ui.add_space(4.0);
+                ui.horizontal(|ui| {
+                    ui.vertical(|ui| {
+                        ui.set_width(210.0);
+                        ui.checkbox(&mut app.export_options.include_mods, "Mods (enabled)");
+                        ui.checkbox(&mut app.export_options.include_configs, "Config files");
+                        ui.checkbox(
+                            &mut app.export_options.include_resourcepacks,
+                            "Resource Packs",
+                        );
+                    });
+                    ui.vertical(|ui| {
+                        ui.checkbox(&mut app.export_options.include_shaderpacks, "Shader Packs");
+                        ui.checkbox(
+                            &mut app.export_options.include_options_txt,
+                            "Game settings (options.txt)",
+                        );
+                        ui.checkbox(&mut app.export_options.include_saves, "Worlds (saves/)");
+                    });
+                });
+
+                ui.add_space(14.0);
+                ui.separator();
+                ui.add_space(8.0);
+                ui.horizontal(|ui| {
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let btn_label = match app.export_options.format {
+                            ExportFormat::ModrinthMrpack => "Export .mrpack...",
+                            ExportFormat::CurseForgeZip => "Export .zip...",
+                        };
+                        if ui
+                            .add_enabled(
+                                !app.progress.active
+                                    && !app.export_options.pack_name.trim().is_empty(),
+                                egui::Button::new(
+                                    egui::RichText::new(btn_label)
+                                        .strong()
+                                        .color(Color32::WHITE),
+                                )
+                                .fill(Palette::GREEN)
+                                .stroke(Stroke::new(1.0_f32, Palette::GREEN_BRIGHT)),
+                            )
+                            .clicked()
+                        {
+                            do_export = true;
+                        }
+                        if ui.button("Cancel").clicked() {
+                            app.export_modal_instance_id = None;
+                        }
+                    });
+                });
+            });
+
+        if do_export {
+            let opts = app.export_options.clone();
+            app.start_export_modpack(&inst_id, opts);
+        } else if !open {
+            app.export_modal_instance_id = None;
+        }
+    }
+
+    // 2. Quick Rename Modal (from ⋮ -> Edit / Rename)
+    if let Some(inst_id) = app.rename_modal_instance_id.clone() {
+        let mut open = true;
+        let mut save = false;
+        egui::Window::new("Rename Instance")
+            .open(&mut open)
+            .collapsible(false)
+            .resizable(false)
+            .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
+            .fixed_size(Vec2::new(360.0, 125.0))
+            .show(ctx, |ui| {
+                ui.label(
+                    egui::RichText::new("Instance Name")
+                        .size(12.0)
+                        .color(Palette::TEXT_SECONDARY),
+                );
+                let resp = ui.add_sized(
+                    [ui.available_width(), 28.0],
+                    egui::TextEdit::singleline(&mut app.rename_draft),
+                );
+                if resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                    save = true;
+                }
+                ui.add_space(12.0);
+                ui.horizontal(|ui| {
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if green_button(ui, "Save").clicked() {
+                            save = true;
+                        }
+                        if ui.button("Cancel").clicked() {
+                            app.rename_modal_instance_id = None;
+                        }
+                    });
+                });
+            });
+        if save {
+            let trimmed = app.rename_draft.trim().to_string();
+            if !trimmed.is_empty() {
+                if let Some(inst) = app.instances.iter_mut().find(|i| i.id == inst_id) {
+                    inst.name = trimmed;
+                }
+                let _ = app.storage.save_instances(&app.instances);
+                app.push_toast("Instance renamed.", false);
+            }
+            app.rename_modal_instance_id = None;
+        } else if !open {
+            app.rename_modal_instance_id = None;
+        }
     }
 }
