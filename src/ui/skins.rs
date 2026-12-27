@@ -6,7 +6,8 @@ use crate::models::{
     AccountKind, CustomCapeEntry, LoaderType, MinecraftCape, SkinHistoryEntry, SkinVariant,
 };
 use crate::ui::theme::{
-    danger_button, green_button, page_title, panel_card, row_card, tag_badge, Palette,
+    close_icon_button, danger_button, draw_checkmark, draw_circle_slash, green_button, page_title,
+    panel_card, row_card, tag_badge, Palette,
 };
 use eframe::egui::{self, Color32, Margin, Pos2, Rect, Rounding, Stroke, Vec2};
 
@@ -232,7 +233,7 @@ fn render_skin_selector(app: &mut SimpleLauncherApp, ui: &mut egui::Ui) {
                 if ui
                     .add(
                         egui::Button::new(
-                            egui::RichText::new("✎  Edit skin & cape")
+                            egui::RichText::new("Edit skin & cape")
                                 .size(13.0)
                                 .color(Palette::TEXT_PRIMARY),
                         )
@@ -578,13 +579,7 @@ fn draw_skin_selector_card(
                 if is_active {
                     let badge_c = Pos2::new(img_rect.right() - 10.0, img_rect.top() + 10.0);
                     ui.painter().circle_filled(badge_c, 9.5, Color32::WHITE);
-                    ui.painter().text(
-                        badge_c,
-                        egui::Align2::CENTER_CENTER,
-                        "✓",
-                        egui::FontId::proportional(12.0),
-                        Color32::from_rgb(20, 24, 30),
-                    );
+                    draw_checkmark(ui.painter(), badge_c, 5.5, Color32::from_rgb(20, 24, 30));
                 }
 
                 ui.add_space(4.0);
@@ -616,16 +611,7 @@ fn draw_skin_selector_card(
                         {
                             equip_clicked = true;
                         }
-                        if ui
-                            .add(
-                                egui::Button::new(
-                                    egui::RichText::new("✕")
-                                        .size(11.0)
-                                        .color(Palette::DANGER),
-                                )
-                                .fill(Palette::DANGER_BG)
-                                .min_size(Vec2::new(24.0, 22.0)),
-                            )
+                        if close_icon_button(ui, 22.0, Palette::DANGER)
                             .on_hover_text("Delete from saved skins")
                             .clicked()
                         {
@@ -871,7 +857,7 @@ fn render_skin_editor(app: &mut SimpleLauncherApp, ui: &mut egui::Ui) {
                                         if ui
                                             .add_enabled(
                                                 !app.capes_loading && !app.cape_applying,
-                                                egui::Button::new("↻ Refresh"),
+                                                egui::Button::new("Refresh"),
                                             )
                                             .on_hover_text(
                                                 "Refresh official Mojang capes & MinecraftCapes.net cape",
@@ -978,7 +964,7 @@ fn render_skin_editor(app: &mut SimpleLauncherApp, ui: &mut egui::Ui) {
                                         .color(Palette::GREEN_BRIGHT),
                                 );
                                 if ui
-                                    .button("Upload on MinecraftCapes.net ↗")
+                                    .button("Upload on MinecraftCapes.net")
                                     .on_hover_text(
                                         "Upload this 64×32 cape PNG to your free MinecraftCapes profile so everyone using Capes / MinecraftCapes sees it in-game",
                                     )
@@ -1076,7 +1062,7 @@ fn render_skin_editor(app: &mut SimpleLauncherApp, ui: &mut egui::Ui) {
                                     let busy = app.installing_cape_mod_key.is_some();
 
                                     if has_mc_capes {
-                                        tag_badge(ui, "✓ MinecraftCapes", Palette::GREEN_BRIGHT);
+                                        tag_badge(ui, "MinecraftCapes Installed", Palette::GREEN_BRIGHT);
                                     } else if ui
                                         .add_enabled(
                                             is_modded && !busy,
@@ -1095,7 +1081,7 @@ fn render_skin_editor(app: &mut SimpleLauncherApp, ui: &mut egui::Ui) {
                                     }
 
                                     if has_capes {
-                                        tag_badge(ui, "✓ Capes Mod", Palette::GREEN_BRIGHT);
+                                        tag_badge(ui, "Capes Mod Installed", Palette::GREEN_BRIGHT);
                                     } else if ui
                                         .add_enabled(
                                             is_modded && !busy,
@@ -1458,7 +1444,7 @@ fn draw_cape_card(
                         Stroke::new(1.0_f32, Color32::from_black_alpha(90)),
                     );
                 } else {
-                    // Clean "No Cape" placeholder
+                    // Clean vector "No Cape" placeholder
                     ui.painter()
                         .rect_filled(rect, Rounding::same(4.0), Palette::BG_INPUT);
                     ui.painter().rect_stroke(
@@ -1466,25 +1452,13 @@ fn draw_cape_card(
                         Rounding::same(4.0),
                         Stroke::new(1.0_f32, Palette::BORDER),
                     );
-                    ui.painter().text(
-                        rect.center(),
-                        egui::Align2::CENTER_CENTER,
-                        "⊘",
-                        egui::FontId::proportional(18.0),
-                        Palette::TEXT_MUTED,
-                    );
+                    draw_circle_slash(ui.painter(), rect.center(), 9.0, Palette::TEXT_MUTED);
                 }
 
                 if active {
                     let c = Pos2::new(rect.right() - 2.0, rect.top() + 2.0);
                     ui.painter().circle_filled(c, 7.5, Palette::GREEN_BRIGHT);
-                    ui.painter().text(
-                        c,
-                        egui::Align2::CENTER_CENTER,
-                        "✓",
-                        egui::FontId::proportional(10.0),
-                        Color32::from_rgb(15, 22, 18),
-                    );
+                    draw_checkmark(ui.painter(), c, 4.5, Color32::from_rgb(15, 22, 18));
                 }
 
                 ui.add_space(3.0);

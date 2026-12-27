@@ -1,5 +1,11 @@
 # Changelog
 
+## v1.2.5
+
+### What's New
+- **Fixed Instance Card Layout**: Restored proper vertical stacking on Home instance cards so the icon/title, mod count, and action row (`Play`, `Open`, and `⋮` menu) never squish horizontally or overlap.
+- **Crisp Vector UI Icons**: Replaced unsupported Unicode symbols (`⋮`, `⚙`, `🔒`, `⌃`, `⌄`, `⊘`, `↻`, `✓`, `✕`) with native vector-drawn icons across Home, Instance Detail, Sidebar, and Skins so no missing-glyph `□` boxes ever appear on Windows, macOS, or Linux.
+
 ## v1.2.4
 
 ### What's New

@@ -212,3 +212,159 @@ pub fn pill_toggle(ui: &mut egui::Ui, on: &mut bool) -> egui::Response {
     }
     response
 }
+
+/// Crisp vector-drawn vertical three-dots (`⋮`) button that opens a dropdown menu below it.
+/// Never relies on font glyphs so it renders cleanly on Windows, macOS, and Linux.
+pub fn three_dots_menu_button(
+    ui: &mut egui::Ui,
+    id_salt: impl std::hash::Hash,
+    size: f32,
+    add_contents: impl FnOnce(&mut egui::Ui),
+) {
+    let popup_id = ui.make_persistent_id(id_salt);
+    let (rect, resp) = ui.allocate_exact_size(Vec2::splat(size), egui::Sense::click());
+    let is_open = ui.memory(|m| m.is_popup_open(popup_id));
+
+    let bg = if is_open {
+        Palette::BG_ELEVATED
+    } else if resp.hovered() {
+        Color32::from_rgb(46, 51, 63)
+    } else {
+        Color32::TRANSPARENT
+    };
+    let border = if is_open || resp.hovered() {
+        Palette::BORDER_HOVER
+    } else {
+        Palette::BORDER
+    };
+
+    ui.painter()
+        .rect_filled(rect, Rounding::same(7.0), bg);
+    ui.painter()
+        .rect_stroke(rect, Rounding::same(7.0), Stroke::new(1.0_f32, border));
+
+    let dot_col = if is_open || resp.hovered() {
+        Color32::WHITE
+    } else {
+        Palette::TEXT_SECONDARY
+    };
+    let c = rect.center();
+    let step = (size * 0.17).clamp(4.0, 5.5);
+    let r = (size * 0.062).clamp(1.6, 2.1);
+    for dy in [-step, 0.0, step] {
+        ui.painter()
+            .circle_filled(egui::pos2(c.x, c.y + dy), r, dot_col);
+    }
+
+    if resp.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    if resp.clicked() {
+        ui.memory_mut(|m| m.toggle_popup(popup_id));
+    }
+
+    egui::popup::popup_below_widget(
+        ui,
+        popup_id,
+        &resp,
+        egui::PopupCloseBehavior::CloseOnClick,
+        |ui| {
+            ui.set_min_width(170.0);
+            add_contents(ui);
+        },
+    );
+}
+
+/// Crisp vector-drawn gear button for Instance Settings.
+pub fn gear_icon_button(ui: &mut egui::Ui, active: bool) -> egui::Response {
+    let (rect, resp) = ui.allocate_exact_size(Vec2::splat(34.0), egui::Sense::click());
+    let bg = if active {
+        Palette::GREEN_BG
+    } else if resp.hovered() {
+        Color32::from_rgb(46, 51, 63)
+    } else {
+        Palette::BG_ELEVATED
+    };
+    let border = if active {
+        Palette::GREEN
+    } else if resp.hovered() {
+        Palette::BORDER_HOVER
+    } else {
+        Palette::BORDER
+    };
+    let fg = if active {
+        Palette::GREEN_BRIGHT
+    } else if resp.hovered() {
+        Color32::WHITE
+    } else {
+        Palette::TEXT_PRIMARY
+    };
+
+    ui.painter().rect_filled(rect, Rounding::same(17.0), bg);
+    ui.painter()
+        .rect_stroke(rect, Rounding::same(17.0), Stroke::new(1.0_f32, border));
+
+    let c = rect.center();
+    let s = Stroke::new(1.6_f32, fg);
+    ui.painter().circle_stroke(c, 4.6, s);
+    ui.painter().circle_filled(c, 1.5, fg);
+    for i in 0..8 {
+        let ang = (i as f32) * std::f32::consts::FRAC_PI_4;
+        let p0 = egui::pos2(c.x + ang.cos() * 5.2, c.y + ang.sin() * 5.2);
+        let p1 = egui::pos2(c.x + ang.cos() * 7.4, c.y + ang.sin() * 7.4);
+        ui.painter().line_segment([p0, p1], Stroke::new(1.8_f32, fg));
+    }
+
+    if resp.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    resp
+}
+
+/// Crisp vector-drawn checkmark (never relies on font glyphs).
+pub fn draw_checkmark(painter: &egui::Painter, center: egui::Pos2, scale: f32, color: Color32) {
+    let s = Stroke::new((scale * 0.28).max(1.6), color);
+    let p0 = egui::pos2(center.x - scale * 0.55, center.y + scale * 0.05);
+    let p1 = egui::pos2(center.x - scale * 0.12, center.y + scale * 0.48);
+    let p2 = egui::pos2(center.x + scale * 0.60, center.y - scale * 0.45);
+    painter.line_segment([p0, p1], s);
+    painter.line_segment([p1, p2], s);
+}
+
+/// Crisp vector-drawn chevron (`up = true` points up, `up = false` points down).
+pub fn draw_chevron(painter: &egui::Painter, center: egui::Pos2, up: bool, color: Color32) {
+    let s = Stroke::new(1.6_f32, color);
+    let dy = if up { -2.2 } else { 2.2 };
+    let left = egui::pos2(center.x - 4.0, center.y - dy);
+    let mid = egui::pos2(center.x, center.y + dy);
+    let right = egui::pos2(center.x + 4.0, center.y - dy);
+    painter.line_segment([left, mid], s);
+    painter.line_segment([mid, right], s);
+}
+
+/// Crisp vector-drawn "no / empty" circle-slash icon.
+pub fn draw_circle_slash(painter: &egui::Painter, center: egui::Pos2, radius: f32, color: Color32) {
+    let s = Stroke::new(1.6_f32, color);
+    painter.circle_stroke(center, radius, s);
+    let d = radius * 0.7;
+    painter.line_segment(
+        [egui::pos2(center.x - d, center.y + d), egui::pos2(center.x + d, center.y - d)],
+        s,
+    );
+}
+
+/// Crisp vector-drawn close / delete `X` icon button.
+pub fn close_icon_button(ui: &mut egui::Ui, size: f32, color: Color32) -> egui::Response {
+    let (rect, resp) = ui.allocate_exact_size(Vec2::splat(size), egui::Sense::click());
+    if resp.hovered() {
+        ui.painter().rect_filled(rect, Rounding::same(5.0), Palette::DANGER_BG);
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    let fg = if resp.hovered() { Palette::DANGER } else { color };
+    let c = rect.center();
+    let d = size * 0.22;
+    let s = Stroke::new(1.5_f32, fg);
+    ui.painter().line_segment([egui::pos2(c.x - d, c.y - d), egui::pos2(c.x + d, c.y + d)], s);
+    ui.painter().line_segment([egui::pos2(c.x + d, c.y - d), egui::pos2(c.x - d, c.y + d)], s);
+    resp
+}

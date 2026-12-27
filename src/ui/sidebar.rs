@@ -1,6 +1,6 @@
 use crate::app::{ActiveTab, SimpleLauncherApp};
 use crate::models::{Account, AccountKind};
-use crate::ui::theme::Palette;
+use crate::ui::theme::{draw_checkmark, draw_chevron, Palette};
 use crate::updater::APP_VERSION;
 use eframe::egui::{self, Color32, Margin, Pos2, Rect, Rounding, Stroke, Vec2};
 
@@ -235,14 +235,15 @@ pub fn render_sidebar(app: &mut SimpleLauncherApp, ctx: &egui::Context) {
                                 ui.with_layout(
                                     egui::Layout::right_to_left(egui::Align::Center),
                                     |ui| {
-                                        ui.label(
-                                            egui::RichText::new(if app.account_switcher_open {
-                                                "⌄"
-                                            } else {
-                                                "⌃"
-                                            })
-                                            .size(14.0)
-                                            .color(Palette::TEXT_SECONDARY),
+                                        let (chev_r, _) = ui.allocate_exact_size(
+                                            Vec2::splat(16.0),
+                                            egui::Sense::hover(),
+                                        );
+                                        draw_chevron(
+                                            ui.painter(),
+                                            chev_r.center(),
+                                            !app.account_switcher_open,
+                                            Palette::TEXT_SECONDARY,
                                         );
                                     },
                                 );
@@ -342,11 +343,15 @@ pub fn render_sidebar(app: &mut SimpleLauncherApp, ctx: &egui::Context) {
                                                         egui::Align::Center,
                                                     ),
                                                     |ui| {
-                                                        ui.label(
-                                                            egui::RichText::new("✓")
-                                                                .size(15.0)
-                                                                .strong()
-                                                                .color(Palette::GREEN_BRIGHT),
+                                                        let (chk_r, _) = ui.allocate_exact_size(
+                                                            Vec2::splat(16.0),
+                                                            egui::Sense::hover(),
+                                                        );
+                                                        draw_checkmark(
+                                                            ui.painter(),
+                                                            chk_r.center(),
+                                                            7.0,
+                                                            Palette::GREEN_BRIGHT,
                                                         );
                                                     },
                                                 );

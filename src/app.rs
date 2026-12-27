@@ -219,7 +219,6 @@ pub enum AppMessage {
         result: Result<Account, String>,
     },
     MinecraftCapesRemoteFetched {
-        account_id: String,
         png_bytes: Option<Vec<u8>>,
     },
     CapeModInstallFinished {
@@ -740,7 +739,6 @@ impl SimpleLauncherApp {
                 skins::fetch_minecraftcapes_custom_cape(&client, &acc_clone.uuid).await
             {
                 let _ = tx.send(AppMessage::MinecraftCapesRemoteFetched {
-                    account_id: acc_clone.id,
                     png_bytes: maybe_png,
                 });
             }
@@ -2866,10 +2864,7 @@ impl SimpleLauncherApp {
                         }
                     }
                 }
-                AppMessage::MinecraftCapesRemoteFetched {
-                    account_id: _,
-                    png_bytes,
-                } => {
+                AppMessage::MinecraftCapesRemoteFetched { png_bytes } => {
                     if let Some(bytes) = png_bytes {
                         if let Ok((entry, updated)) = self
                             .storage

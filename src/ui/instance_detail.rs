@@ -7,8 +7,8 @@ use crate::models::{
 use crate::storage::Storage;
 use crate::ui::modrinth::render_versions_modal;
 use crate::ui::theme::{
-    danger_button, green_button, loader_color, panel_card, pill_toggle, row_card, tag_badge,
-    Palette,
+    close_icon_button, danger_button, gear_icon_button, green_button, loader_color, panel_card,
+    pill_toggle, row_card, tag_badge, three_dots_menu_button, Palette,
 };
 use eframe::egui::{self, Color32, Margin, Pos2, Rounding, Stroke, Vec2};
 
@@ -151,76 +151,48 @@ pub fn render_instance_detail(app: &mut SimpleLauncherApp, ui: &mut egui::Ui, in
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             ui.spacing_mut().item_spacing.x = 6.0;
 
-            // Three-dots (⋮) dropdown menu
-            ui.menu_button(
-                egui::RichText::new("⋮")
-                    .size(18.0)
-                    .strong()
-                    .color(Palette::TEXT_PRIMARY),
-                |ui| {
-                    ui.set_min_width(175.0);
-                    if ui.button("Edit / Rename").clicked() {
-                        open_rename = true;
-                        ui.close_menu();
-                    }
-                    if ui.button("Settings").clicked() {
-                        open_settings = true;
-                        ui.close_menu();
-                    }
-                    if ui.button("Edit icon").clicked() {
-                        edit_icon = true;
-                        ui.close_menu();
-                    }
-                    if ui.button("Open folder").clicked() {
-                        open_folder = true;
-                        ui.close_menu();
-                    }
-                    if ui.button("Duplicate").clicked() {
-                        duplicate_inst = true;
-                        ui.close_menu();
-                    }
-                    if ui.button("Export modpack...").clicked() {
-                        open_export = true;
-                        ui.close_menu();
-                    }
-                    ui.separator();
-                    if ui
-                        .button(egui::RichText::new("Delete").color(Palette::DANGER))
-                        .clicked()
-                    {
-                        request_delete = true;
-                        ui.close_menu();
-                    }
-                },
-            );
+            // Vector three-dots (⋮) dropdown menu
+            three_dots_menu_button(ui, ("detail_header_menu", &inst.id), 34.0, |ui| {
+                if ui.button("Edit / Rename").clicked() {
+                    open_rename = true;
+                    ui.close_menu();
+                }
+                if ui.button("Settings").clicked() {
+                    open_settings = true;
+                    ui.close_menu();
+                }
+                if ui.button("Edit icon").clicked() {
+                    edit_icon = true;
+                    ui.close_menu();
+                }
+                if ui.button("Open folder").clicked() {
+                    open_folder = true;
+                    ui.close_menu();
+                }
+                if ui.button("Duplicate").clicked() {
+                    duplicate_inst = true;
+                    ui.close_menu();
+                }
+                if ui.button("Export modpack...").clicked() {
+                    open_export = true;
+                    ui.close_menu();
+                }
+                ui.separator();
+                if ui
+                    .button(egui::RichText::new("Delete").color(Palette::DANGER))
+                    .clicked()
+                {
+                    request_delete = true;
+                    ui.close_menu();
+                }
+            });
 
-            // Gear / Settings icon button
+            // Vector gear / Settings icon button
             let gear_active = app.detail_tab == InstanceDetailTab::Settings;
-            let gear_btn = egui::Button::new(
-                egui::RichText::new("⚙")
-                    .size(16.0)
-                    .color(if gear_active {
-                        Palette::GREEN_BRIGHT
-                    } else {
-                        Palette::TEXT_PRIMARY
-                    }),
-            )
-            .fill(if gear_active {
-                Palette::GREEN_BG
-            } else {
-                Palette::BG_ELEVATED
-            })
-            .stroke(Stroke::new(
-                1.0_f32,
-                if gear_active {
-                    Palette::GREEN
-                } else {
-                    Palette::BORDER
-                },
-            ))
-            .rounding(Rounding::same(16.0))
-            .min_size(Vec2::splat(34.0));
-            if ui.add(gear_btn).on_hover_text("Instance Settings").clicked() {
+            if gear_icon_button(ui, gear_active)
+                .on_hover_text("Instance Settings")
+                .clicked()
+            {
                 open_settings = true;
             }
 
@@ -229,7 +201,7 @@ pub fn render_instance_detail(app: &mut SimpleLauncherApp, ui: &mut egui::Ui, in
                 if ui
                     .add(
                         egui::Button::new(
-                            egui::RichText::new("■  Stop")
+                            egui::RichText::new("Stop")
                                 .size(13.5)
                                 .strong()
                                 .color(Palette::DANGER),
@@ -441,7 +413,7 @@ fn render_content_tab(app: &mut SimpleLauncherApp, ui: &mut egui::Ui, inst: &Ins
 
     // Row 2: Search input + Sort dropdown + Add Local + Refresh
     ui.horizontal(|ui| {
-        let search_w = (ui.available_width() - 295.0).max(180.0);
+        let search_w = (ui.available_width() - 325.0).max(180.0);
         ui.add_sized(
             [search_w, 30.0],
             egui::TextEdit::singleline(&mut app.detail_mod_search)
@@ -492,7 +464,7 @@ fn render_content_tab(app: &mut SimpleLauncherApp, ui: &mut egui::Ui, inst: &Ins
         }
 
         if ui
-            .add_sized([30.0, 28.0], egui::Button::new("↻"))
+            .add_sized([62.0, 28.0], egui::Button::new("Refresh"))
             .on_hover_text("Refresh list")
             .clicked()
         {
@@ -839,16 +811,16 @@ fn render_content_tab(app: &mut SimpleLauncherApp, ui: &mut egui::Ui, inst: &Ins
                                         },
                                     );
 
-                                    // Col 3: Pill toggle + Delete + Row ⋮ menu
+                                    // Col 3: Pill toggle + Delete + Row vector ⋮ menu
                                     ui.allocate_ui_with_layout(
                                         Vec2::new(actions_w, 36.0),
                                         egui::Layout::right_to_left(egui::Align::Center),
                                         |ui| {
                                             ui.spacing_mut().item_spacing.x = 6.0;
-                                            ui.menu_button(
-                                                egui::RichText::new("⋮")
-                                                    .size(15.0)
-                                                    .color(Palette::TEXT_SECONDARY),
+                                            three_dots_menu_button(
+                                                ui,
+                                                ("content_row_menu", &m.file_name),
+                                                26.0,
                                                 |ui| {
                                                     let toggle_lbl = if m.enabled {
                                                         "Disable"
@@ -877,17 +849,7 @@ fn render_content_tab(app: &mut SimpleLauncherApp, ui: &mut egui::Ui, inst: &Ins
                                                 },
                                             );
 
-                                            if ui
-                                                .add(
-                                                    egui::Button::new(
-                                                        egui::RichText::new("✕")
-                                                            .size(12.5)
-                                                            .color(Palette::TEXT_SECONDARY),
-                                                    )
-                                                    .fill(Color32::TRANSPARENT)
-                                                    .stroke(Stroke::NONE)
-                                                    .min_size(Vec2::splat(24.0)),
-                                                )
+                                            if close_icon_button(ui, 24.0, Palette::TEXT_SECONDARY)
                                                 .on_hover_text("Delete file")
                                                 .clicked()
                                             {
@@ -1224,7 +1186,7 @@ fn render_inline_add_content(app: &mut SimpleLauncherApp, ui: &mut egui::Ui, ins
 
                                                 if is_installed && !installing {
                                                     let installed_btn = egui::Button::new(
-                                                        egui::RichText::new("✓ Installed")
+                                                        egui::RichText::new("Installed")
                                                             .size(12.5)
                                                             .strong()
                                                             .color(Palette::GREEN_BRIGHT),
@@ -1361,7 +1323,7 @@ fn render_inline_add_content(app: &mut SimpleLauncherApp, ui: &mut egui::Ui, ins
                             ui.horizontal(|ui| {
                                 tag_badge(
                                     ui,
-                                    &format!("🔒 {}", inst.mc_version),
+                                    &format!("Locked: {}", inst.mc_version),
                                     Palette::GREEN_BRIGHT,
                                 );
                                 if ui.small_button("Unlock").clicked() {
@@ -1429,7 +1391,7 @@ fn render_inline_add_content(app: &mut SimpleLauncherApp, ui: &mut egui::Ui, ins
                                 ui.horizontal(|ui| {
                                     tag_badge(
                                         ui,
-                                        &format!("🔒 {}", inst.loader.display_name()),
+                                        &format!("Locked: {}", inst.loader.display_name()),
                                         Palette::GREEN_BRIGHT,
                                     );
                                     if ui.small_button("Unlock").clicked() {

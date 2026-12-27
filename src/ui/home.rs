@@ -3,7 +3,7 @@ use crate::app::{ActiveTab, InstanceDetailTab, SimpleLauncherApp};
 use crate::models::{Instance, LoaderType};
 use crate::ui::instance_detail::render_export_and_rename_modals;
 use crate::ui::theme::{
-    green_button, loader_color, page_title, panel_card, tag_badge, Palette,
+    green_button, loader_color, page_title, panel_card, tag_badge, three_dots_menu_button, Palette,
 };
 use eframe::egui::{self, Color32, Margin, Rounding, Stroke, Vec2};
 
@@ -184,204 +184,208 @@ pub fn render_home(app: &mut SimpleLauncherApp, ui: &mut egui::Ui) {
                             .rounding(Rounding::same(10.0))
                             .inner_margin(Margin::same(12.0))
                             .show(ui, |ui| {
-                                ui.set_width(card_w - 24.0);
+                                ui.vertical(|ui| {
+                                    ui.set_width(card_w - 24.0);
 
-                                // Clickable top area opens Modrinth-style Instance View!
-                                let header_resp = ui
-                                    .horizontal(|ui| {
-                                        let icon_size = Vec2::splat(44.0);
-                                        if let Some(tex) = app.ensure_instance_icon(ui.ctx(), inst)
-                                        {
-                                            ui.add(
-                                                egui::Image::new(&tex)
-                                                    .fit_to_exact_size(icon_size)
-                                                    .rounding(Rounding::same(8.0)),
-                                            );
-                                        } else {
-                                            let (icon_rect, _) = ui.allocate_exact_size(
-                                                icon_size,
-                                                egui::Sense::hover(),
-                                            );
-                                            let bg = Color32::from_rgba_unmultiplied(
-                                                accent.r(),
-                                                accent.g(),
-                                                accent.b(),
-                                                32,
-                                            );
-                                            ui.painter().rect_filled(
-                                                icon_rect,
-                                                Rounding::same(8.0),
-                                                bg,
-                                            );
-                                            ui.painter().rect_stroke(
-                                                icon_rect,
-                                                Rounding::same(8.0),
-                                                Stroke::new(1.0_f32, accent),
-                                            );
-                                            let letter = inst
-                                                .name
-                                                .chars()
-                                                .next()
-                                                .unwrap_or('M')
-                                                .to_uppercase()
-                                                .to_string();
-                                            ui.painter().text(
-                                                icon_rect.center(),
-                                                egui::Align2::CENTER_CENTER,
-                                                letter,
-                                                egui::FontId::proportional(19.0),
-                                                accent,
-                                            );
-                                        }
+                                    // Clickable top area opens Modrinth-style Instance View
+                                    let header_resp = ui
+                                        .horizontal(|ui| {
+                                            let icon_size = Vec2::splat(44.0);
+                                            if let Some(tex) =
+                                                app.ensure_instance_icon(ui.ctx(), inst)
+                                            {
+                                                ui.add(
+                                                    egui::Image::new(&tex)
+                                                        .fit_to_exact_size(icon_size)
+                                                        .rounding(Rounding::same(8.0)),
+                                                );
+                                            } else {
+                                                let (icon_rect, _) = ui.allocate_exact_size(
+                                                    icon_size,
+                                                    egui::Sense::hover(),
+                                                );
+                                                let bg = Color32::from_rgba_unmultiplied(
+                                                    accent.r(),
+                                                    accent.g(),
+                                                    accent.b(),
+                                                    32,
+                                                );
+                                                ui.painter().rect_filled(
+                                                    icon_rect,
+                                                    Rounding::same(8.0),
+                                                    bg,
+                                                );
+                                                ui.painter().rect_stroke(
+                                                    icon_rect,
+                                                    Rounding::same(8.0),
+                                                    Stroke::new(1.0_f32, accent),
+                                                );
+                                                let letter = inst
+                                                    .name
+                                                    .chars()
+                                                    .next()
+                                                    .unwrap_or('M')
+                                                    .to_uppercase()
+                                                    .to_string();
+                                                ui.painter().text(
+                                                    icon_rect.center(),
+                                                    egui::Align2::CENTER_CENTER,
+                                                    letter,
+                                                    egui::FontId::proportional(19.0),
+                                                    accent,
+                                                );
+                                            }
 
-                                        ui.vertical(|ui| {
-                                            ui.spacing_mut().item_spacing.y = 3.0;
-                                            ui.add(
-                                                egui::Label::new(
-                                                    egui::RichText::new(&inst.name)
-                                                        .size(14.5)
-                                                        .strong()
-                                                        .color(Palette::TEXT_PRIMARY),
-                                                )
-                                                .truncate(),
-                                            );
-                                            ui.horizontal(|ui| {
-                                                ui.spacing_mut().item_spacing.x = 5.0;
-                                                tag_badge(
-                                                    ui,
-                                                    inst.loader.display_name(),
-                                                    loader_color(inst.loader),
+                                            ui.vertical(|ui| {
+                                                ui.spacing_mut().item_spacing.y = 3.0;
+                                                ui.add(
+                                                    egui::Label::new(
+                                                        egui::RichText::new(&inst.name)
+                                                            .size(14.5)
+                                                            .strong()
+                                                            .color(Palette::TEXT_PRIMARY),
+                                                    )
+                                                    .truncate(),
                                                 );
-                                                ui.label(
-                                                    egui::RichText::new(&inst.mc_version)
-                                                        .size(12.0)
-                                                        .color(Palette::TEXT_SECONDARY),
-                                                );
+                                                ui.horizontal(|ui| {
+                                                    ui.spacing_mut().item_spacing.x = 5.0;
+                                                    tag_badge(
+                                                        ui,
+                                                        inst.loader.display_name(),
+                                                        loader_color(inst.loader),
+                                                    );
+                                                    ui.label(
+                                                        egui::RichText::new(&inst.mc_version)
+                                                            .size(12.0)
+                                                            .color(Palette::TEXT_SECONDARY),
+                                                    );
+                                                });
                                             });
-                                        });
-                                    })
-                                    .response
-                                    .interact(egui::Sense::click());
+                                        })
+                                        .response
+                                        .interact(egui::Sense::click());
 
-                                if header_resp.hovered() {
-                                    ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-                                }
-                                if header_resp.clicked() {
-                                    open_detail_id = Some(inst.id.clone());
-                                }
-
-                                ui.add_space(6.0);
-                                let meta_resp = ui
-                                    .label(
-                                        egui::RichText::new(format!(
-                                            "{} mod{}  ·  {}",
-                                            mod_count,
-                                            if mod_count == 1 { "" } else { "s" },
-                                            inst.format_play_time()
-                                        ))
-                                        .size(11.5)
-                                        .color(Palette::TEXT_MUTED),
-                                    )
-                                    .interact(egui::Sense::click());
-                                if meta_resp.clicked() {
-                                    open_detail_id = Some(inst.id.clone());
-                                }
-
-                                ui.add_space(10.0);
-
-                                // Bottom action row: Play + Open + ⋮ Three-dots menu
-                                ui.horizontal(|ui| {
-                                    if is_running {
-                                        if ui
-                                            .add(
-                                                egui::Button::new(
-                                                    egui::RichText::new("Stop")
-                                                        .strong()
-                                                        .color(Palette::DANGER),
-                                                )
-                                                .fill(Palette::DANGER_BG)
-                                                .stroke(Stroke::new(1.0_f32, Palette::DANGER)),
-                                            )
-                                            .clicked()
-                                        {
-                                            stop_clicked = true;
-                                        }
-                                    } else {
-                                        let play_btn = egui::Button::new(
-                                            egui::RichText::new("▶  Play")
-                                                .strong()
-                                                .color(Color32::WHITE),
-                                        )
-                                        .fill(Palette::GREEN)
-                                        .stroke(Stroke::new(1.0_f32, Palette::GREEN_BRIGHT))
-                                        .min_size(Vec2::new(76.0, 27.0));
-                                        if ui
-                                            .add_enabled(
-                                                !is_busy && app.running_instance_id.is_none(),
-                                                play_btn,
-                                            )
-                                            .clicked()
-                                        {
-                                            launch_id = Some(inst.id.clone());
-                                        }
+                                    if header_resp.hovered() {
+                                        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
                                     }
-
-                                    if ui
-                                        .add_sized([60.0, 27.0], egui::Button::new("Open"))
-                                        .clicked()
-                                    {
+                                    if header_resp.clicked() {
                                         open_detail_id = Some(inst.id.clone());
                                     }
 
-                                    ui.with_layout(
-                                        egui::Layout::right_to_left(egui::Align::Center),
-                                        |ui| {
-                                            ui.menu_button(
-                                                egui::RichText::new("⋮")
-                                                    .size(16.0)
+                                    ui.add_space(6.0);
+                                    let meta_resp = ui
+                                        .label(
+                                            egui::RichText::new(format!(
+                                                "{} mod{}  ·  {}",
+                                                mod_count,
+                                                if mod_count == 1 { "" } else { "s" },
+                                                inst.format_play_time()
+                                            ))
+                                            .size(11.5)
+                                            .color(Palette::TEXT_MUTED),
+                                        )
+                                        .interact(egui::Sense::click());
+                                    if meta_resp.clicked() {
+                                        open_detail_id = Some(inst.id.clone());
+                                    }
+
+                                    ui.add_space(10.0);
+
+                                    // Bottom action row: Play + Open + vector Three-dots menu
+                                    ui.horizontal(|ui| {
+                                        if is_running {
+                                            if ui
+                                                .add(
+                                                    egui::Button::new(
+                                                        egui::RichText::new("Stop")
+                                                            .strong()
+                                                            .color(Palette::DANGER),
+                                                    )
+                                                    .fill(Palette::DANGER_BG)
+                                                    .stroke(Stroke::new(1.0_f32, Palette::DANGER))
+                                                    .min_size(Vec2::new(72.0, 28.0)),
+                                                )
+                                                .clicked()
+                                            {
+                                                stop_clicked = true;
+                                            }
+                                        } else {
+                                            let play_btn = egui::Button::new(
+                                                egui::RichText::new("Play")
                                                     .strong()
-                                                    .color(Palette::TEXT_SECONDARY),
-                                                |ui| {
-                                                    ui.set_min_width(165.0);
-                                                    if ui.button("Edit / Rename").clicked() {
-                                                        rename_id = Some(inst.id.clone());
-                                                        ui.close_menu();
-                                                    }
-                                                    if ui.button("Settings").clicked() {
-                                                        open_settings_id = Some(inst.id.clone());
-                                                        ui.close_menu();
-                                                    }
-                                                    if ui.button("Edit icon").clicked() {
-                                                        edit_icon_id = Some(inst.id.clone());
-                                                        ui.close_menu();
-                                                    }
-                                                    if ui.button("Open folder").clicked() {
-                                                        open_folder_id = Some(inst.id.clone());
-                                                        ui.close_menu();
-                                                    }
-                                                    if ui.button("Duplicate").clicked() {
-                                                        duplicate_id = Some(inst.id.clone());
-                                                        ui.close_menu();
-                                                    }
-                                                    if ui.button("Export modpack...").clicked() {
-                                                        export_id = Some(inst.id.clone());
-                                                        ui.close_menu();
-                                                    }
-                                                    ui.separator();
-                                                    if ui
-                                                        .button(
-                                                            egui::RichText::new("Delete")
-                                                                .color(Palette::DANGER),
-                                                        )
-                                                        .clicked()
-                                                    {
-                                                        delete_id = Some(inst.id.clone());
-                                                        ui.close_menu();
-                                                    }
-                                                },
-                                            );
-                                        },
-                                    );
+                                                    .color(Color32::WHITE),
+                                            )
+                                            .fill(Palette::GREEN)
+                                            .stroke(Stroke::new(1.0_f32, Palette::GREEN_BRIGHT))
+                                            .min_size(Vec2::new(72.0, 28.0));
+                                            if ui
+                                                .add_enabled(
+                                                    !is_busy && app.running_instance_id.is_none(),
+                                                    play_btn,
+                                                )
+                                                .clicked()
+                                            {
+                                                launch_id = Some(inst.id.clone());
+                                            }
+                                        }
+
+                                        if ui
+                                            .add_sized([58.0, 28.0], egui::Button::new("Open"))
+                                            .clicked()
+                                        {
+                                            open_detail_id = Some(inst.id.clone());
+                                        }
+
+                                        ui.with_layout(
+                                            egui::Layout::right_to_left(egui::Align::Center),
+                                            |ui| {
+                                                three_dots_menu_button(
+                                                    ui,
+                                                    ("home_inst_menu", &inst.id),
+                                                    28.0,
+                                                    |ui| {
+                                                        if ui.button("Edit / Rename").clicked() {
+                                                            rename_id = Some(inst.id.clone());
+                                                            ui.close_menu();
+                                                        }
+                                                        if ui.button("Settings").clicked() {
+                                                            open_settings_id =
+                                                                Some(inst.id.clone());
+                                                            ui.close_menu();
+                                                        }
+                                                        if ui.button("Edit icon").clicked() {
+                                                            edit_icon_id = Some(inst.id.clone());
+                                                            ui.close_menu();
+                                                        }
+                                                        if ui.button("Open folder").clicked() {
+                                                            open_folder_id = Some(inst.id.clone());
+                                                            ui.close_menu();
+                                                        }
+                                                        if ui.button("Duplicate").clicked() {
+                                                            duplicate_id = Some(inst.id.clone());
+                                                            ui.close_menu();
+                                                        }
+                                                        if ui.button("Export modpack...").clicked()
+                                                        {
+                                                            export_id = Some(inst.id.clone());
+                                                            ui.close_menu();
+                                                        }
+                                                        ui.separator();
+                                                        if ui
+                                                            .button(
+                                                                egui::RichText::new("Delete")
+                                                                    .color(Palette::DANGER),
+                                                            )
+                                                            .clicked()
+                                                        {
+                                                            delete_id = Some(inst.id.clone());
+                                                            ui.close_menu();
+                                                        }
+                                                    },
+                                                );
+                                            },
+                                        );
+                                    });
                                 });
                             });
                     }
