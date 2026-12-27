@@ -1,5 +1,10 @@
 # Changelog
 
+## v1.2.8
+
+### What's New
+- **Fixed Windows App & Taskbar Icon**: Updated the Windows build script to automatically locate Windows SDK `rc.exe` on both x64 and ARM64 so `SimpleLauncher.exe` and `SimpleLauncher-Setup.exe` always embed the full multi-resolution logo icon (`16×16` through `256×256`) and Windows version metadata, updated shortcuts to reference the embedded executable icon, and triggered an immediate Windows shell icon refresh on install.
+
 ## v1.2.7
 
 ### What's New

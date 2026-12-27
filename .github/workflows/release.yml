@@ -37,6 +37,22 @@ jobs:
           New-Item -ItemType Directory -Force -Path dist | Out-Null
           Copy-Item target/release/SimpleLauncher.exe dist/SimpleLauncher.exe
           Copy-Item target/release/SimpleLauncher-Setup.exe dist/SimpleLauncher-Setup.exe
+          Add-Type @"
+          using System;
+          using System.Runtime.InteropServices;
+          public class PeIconCheck {
+              [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+              public static extern uint ExtractIconEx(string lpszFile, int nIconIndex, IntPtr[] phiconLarge, IntPtr[] phiconSmall, uint nIcons);
+          }
+          "@
+          foreach ($bin in @('dist/SimpleLauncher.exe', 'dist/SimpleLauncher-Setup.exe')) {
+              $full = (Resolve-Path $bin).Path
+              $cnt = [PeIconCheck]::ExtractIconEx($full, -1, $null, $null, 0)
+              $vi = [System.Diagnostics.FileVersionInfo]::GetVersionInfo($full)
+              Write-Host "$bin -> icons=$cnt | desc='$($vi.FileDescription)' | ver='$($vi.FileVersion)'"
+              if ($cnt -lt 1) { throw "ERROR: $bin has no embedded Windows icon!" }
+              if ([string]::IsNullOrWhiteSpace($vi.FileDescription)) { throw "ERROR: $bin is missing VERSIONINFO!" }
+          }
           $h1 = (Get-FileHash dist/SimpleLauncher.exe -Algorithm SHA256).Hash.ToLower()
           "$h1  SimpleLauncher.exe" | Set-Content dist/SimpleLauncher.exe.sha256
           $h2 = (Get-FileHash dist/SimpleLauncher-Setup.exe -Algorithm SHA256).Hash.ToLower()
@@ -72,6 +88,22 @@ jobs:
           New-Item -ItemType Directory -Force -Path dist | Out-Null
           Copy-Item target/release/SimpleLauncher.exe dist/SimpleLauncher-windows-arm64.exe
           Copy-Item target/release/SimpleLauncher-Setup.exe dist/SimpleLauncher-Setup-arm64.exe
+          Add-Type @"
+          using System;
+          using System.Runtime.InteropServices;
+          public class PeIconCheckArm {
+              [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+              public static extern uint ExtractIconEx(string lpszFile, int nIconIndex, IntPtr[] phiconLarge, IntPtr[] phiconSmall, uint nIcons);
+          }
+          "@
+          foreach ($bin in @('dist/SimpleLauncher-windows-arm64.exe', 'dist/SimpleLauncher-Setup-arm64.exe')) {
+              $full = (Resolve-Path $bin).Path
+              $cnt = [PeIconCheckArm]::ExtractIconEx($full, -1, $null, $null, 0)
+              $vi = [System.Diagnostics.FileVersionInfo]::GetVersionInfo($full)
+              Write-Host "$bin -> icons=$cnt | desc='$($vi.FileDescription)' | ver='$($vi.FileVersion)'"
+              if ($cnt -lt 1) { throw "ERROR: $bin has no embedded Windows icon!" }
+              if ([string]::IsNullOrWhiteSpace($vi.FileDescription)) { throw "ERROR: $bin is missing VERSIONINFO!" }
+          }
           $h1 = (Get-FileHash dist/SimpleLauncher-windows-arm64.exe -Algorithm SHA256).Hash.ToLower()
           "$h1  SimpleLauncher-windows-arm64.exe" | Set-Content dist/SimpleLauncher-windows-arm64.exe.sha256
           $h2 = (Get-FileHash dist/SimpleLauncher-Setup-arm64.exe -Algorithm SHA256).Hash.ToLower()

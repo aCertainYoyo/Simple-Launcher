@@ -337,7 +337,7 @@ fn perform_install(
              $lnk = $ws.CreateShortcut((Join-Path $d 'Simple Launcher.lnk'))\n\
              $lnk.TargetPath = $exe\n\
              $lnk.WorkingDirectory = $dir\n\
-             $lnk.IconLocation = \"$ico,0\"\n\
+             $lnk.IconLocation = \"$exe,0\"\n\
              $lnk.Description = 'Simple Launcher for Minecraft'\n\
              $lnk.Save()\n",
         );
@@ -349,11 +349,25 @@ fn perform_install(
              $lnk2 = $ws.CreateShortcut((Join-Path $p 'Simple Launcher.lnk'))\n\
              $lnk2.TargetPath = $exe\n\
              $lnk2.WorkingDirectory = $dir\n\
-             $lnk2.IconLocation = \"$ico,0\"\n\
+             $lnk2.IconLocation = \"$exe,0\"\n\
              $lnk2.Description = 'Simple Launcher for Minecraft'\n\
              $lnk2.Save()\n",
         );
     }
+
+    // Refresh any existing pinned Taskbar shortcut so Windows picks up the embedded icon
+    ps.push_str(
+        "$tb = Join-Path $env:APPDATA 'Microsoft\\Internet Explorer\\Quick Launch\\User Pinned\\TaskBar\\Simple Launcher.lnk'\n\
+         if (Test-Path $tb) {\n\
+           try {\n\
+             $lnk3 = $ws.CreateShortcut($tb)\n\
+             $lnk3.TargetPath = $exe\n\
+             $lnk3.WorkingDirectory = $dir\n\
+             $lnk3.IconLocation = \"$exe,0\"\n\
+             $lnk3.Save()\n\
+           } catch {}\n\
+         }\n",
+    );
 
     // Register in Windows Installed Apps (per-user HKCU — requires zero elevation)
     ps.push_str(&format!(
@@ -362,12 +376,16 @@ fn perform_install(
          Set-ItemProperty -Path $reg -Name 'DisplayName' -Value 'Simple Launcher'\n\
          Set-ItemProperty -Path $reg -Name 'DisplayVersion' -Value '{APP_VERSION}'\n\
          Set-ItemProperty -Path $reg -Name 'Publisher' -Value 'aCertainYoyo'\n\
-         Set-ItemProperty -Path $reg -Name 'DisplayIcon' -Value $ico\n\
+         Set-ItemProperty -Path $reg -Name 'DisplayIcon' -Value \"$exe,0\"\n\
          Set-ItemProperty -Path $reg -Name 'InstallLocation' -Value $dir\n\
          Set-ItemProperty -Path $reg -Name 'UninstallString' -Value \"`\"$exe`\" --uninstall\"\n\
          Set-ItemProperty -Path $reg -Name 'NoModify' -Type DWord -Value 1\n\
          Set-ItemProperty -Path $reg -Name 'NoRepair' -Type DWord -Value 1\n\
-         Set-ItemProperty -Path $reg -Name 'EstimatedSize' -Type DWord -Value {size_kb}\n"
+         Set-ItemProperty -Path $reg -Name 'EstimatedSize' -Type DWord -Value {size_kb}\n\
+         try {{\n\
+           Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public static class ShIcon {{ [DllImport(\"shell32.dll\")] public static extern void SHChangeNotify(int e, uint f, IntPtr d1, IntPtr d2); }}'\n\
+           [ShIcon]::SHChangeNotify(0x08000000, 0x0000, [IntPtr]::Zero, [IntPtr]::Zero)\n\
+         }} catch {{}}\n"
     ));
 
     let mut cmd = Command::new("powershell.exe");
