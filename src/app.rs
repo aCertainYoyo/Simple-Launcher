@@ -189,13 +189,25 @@ pub enum AppMessage {
         account_id: String,
         png_bytes: Vec<u8>,
     },
+    AccountAvatarFailed(String),
     IconLoaded {
         url: String,
         rgba: Vec<u8>,
         width: usize,
         height: usize,
     },
+    IconFailed(String),
     ModIconsResolved(Vec<(String, String)>),
+    DetailContentScanned {
+        instance_id: String,
+        content_type: ModrinthProjectType,
+        mods: Vec<InstalledMod>,
+    },
+    DetailFolderCountsScanned {
+        instance_id: String,
+        counts: HashMap<String, usize>,
+    },
+    InstanceModCountsScanned(HashMap<String, usize>),
     MsDeviceCodeReady(Result<DeviceCodePrompt, String>),
     MsLoginFinished(Result<Account, String>),
     SkinStolen {
@@ -215,6 +227,7 @@ pub enum AppMessage {
         cape_id: String,
         png_bytes: Vec<u8>,
     },
+    CapeTextureFailed(String),
     CapeApplied {
         cape_name: Option<String>,
         result: Result<Account, String>,
@@ -250,6 +263,8 @@ pub struct SimpleLauncherApp {
 
     pub logo_texture: Option<egui::TextureHandle>,
     pub instance_icon_textures: HashMap<String, egui::TextureHandle>,
+    pub instance_icon_failed: HashSet<String>,
+    pub instance_mod_counts: HashMap<String, usize>,
 
     pub active_tab: ActiveTab,
     pub instances: Vec<Instance>,
@@ -282,6 +297,11 @@ pub struct SimpleLauncherApp {
     pub detail_content_sort: ContentSort,
     pub detail_filter_disabled_only: bool,
     pub detail_mods: Vec<InstalledMod>,
+    pub detail_scanning: bool,
+    pub detail_installed_norm_keys: HashSet<String>,
+    pub detail_installed_norm_stems: Vec<String>,
+    pub detail_folder_counts: HashMap<String, usize>,
+    pub detail_folder_counts_inst: Option<String>,
     pub detail_mod_search: String,
     pub confirm_delete_instance_id: Option<String>,
 
@@ -303,6 +323,7 @@ pub struct SimpleLauncherApp {
     pub account_switcher_open: bool,
     pub account_avatar_textures: HashMap<String, egui::TextureHandle>,
     pub account_avatar_in_flight: HashSet<String>,
+    pub account_avatar_missing: HashSet<String>,
 
     // Modrinth Browse UI
     pub modrinth_type: ModrinthProjectType,
@@ -325,7 +346,9 @@ pub struct SimpleLauncherApp {
     // Remote Modrinth thumbnail cache & installed mod/pack icon cache
     pub icon_textures: HashMap<String, egui::TextureHandle>,
     pub icon_in_flight: HashSet<String>,
+    pub icon_failed: HashSet<String>,
     pub mod_icon_textures: HashMap<String, egui::TextureHandle>,
+    pub mod_icon_failed: HashSet<String>,
     pub mod_icon_urls: HashMap<String, String>,
     pub mod_icon_lookup_attempted: HashSet<String>,
 
@@ -360,6 +383,9 @@ pub struct SimpleLauncherApp {
     pub cape_rgba_cache: HashMap<String, Vec<u8>>,
     pub cape_preview_textures: HashMap<String, egui::TextureHandle>,
     pub cape_in_flight: HashSet<String>,
+    pub cape_failed: HashSet<String>,
+    pub history_skin_failed: HashSet<String>,
+    pub skin_thumbs_budget_remaining: u8,
     pub custom_capes: Vec<CustomCapeEntry>,
     pub cape_mod_target_instance_id: Option<String>,
     pub installing_cape_mod_key: Option<String>,
@@ -526,6 +552,8 @@ impl SimpleLauncherApp {
             rx,
             logo_texture,
             instance_icon_textures: HashMap::new(),
+            instance_icon_failed: HashSet::new(),
+            instance_mod_counts: HashMap::new(),
             active_tab: ActiveTab::Home,
             instances,
             accounts,
@@ -549,6 +577,11 @@ impl SimpleLauncherApp {
             detail_content_sort: ContentSort::Name,
             detail_filter_disabled_only: false,
             detail_mods: Vec::new(),
+            detail_scanning: false,
+            detail_installed_norm_keys: HashSet::new(),
+            detail_installed_norm_stems: Vec::new(),
+            detail_folder_counts: HashMap::new(),
+            detail_folder_counts_inst: None,
             detail_mod_search: String::new(),
             confirm_delete_instance_id: None,
             inline_hide_installed: false,
@@ -564,6 +597,7 @@ impl SimpleLauncherApp {
             account_switcher_open: false,
             account_avatar_textures: HashMap::new(),
             account_avatar_in_flight: HashSet::new(),
+            account_avatar_missing: HashSet::new(),
             modrinth_type: ModrinthProjectType::Mod,
             modrinth_query: String::new(),
             modrinth_sort: ModrinthSort::Downloads,
@@ -581,7 +615,9 @@ impl SimpleLauncherApp {
             modrinth_inspect_loading: false,
             icon_textures: HashMap::new(),
             icon_in_flight: HashSet::new(),
+            icon_failed: HashSet::new(),
             mod_icon_textures: HashMap::new(),
+            mod_icon_failed: HashSet::new(),
             mod_icon_urls: HashMap::new(),
             mod_icon_lookup_attempted: HashSet::new(),
             skin_tab: SkinTab::Selector,
@@ -614,6 +650,9 @@ impl SimpleLauncherApp {
             cape_rgba_cache: HashMap::new(),
             cape_preview_textures: HashMap::new(),
             cape_in_flight: HashSet::new(),
+            cape_failed: HashSet::new(),
+            history_skin_failed: HashSet::new(),
+            skin_thumbs_budget_remaining: 1,
             custom_capes,
             cape_mod_target_instance_id: default_cape_mod_inst,
             installing_cape_mod_key: None,
@@ -649,11 +688,58 @@ impl SimpleLauncherApp {
             toasts: Vec::new(),
         };
 
+        app.refresh_all_instance_mod_counts();
         app.fetch_mc_versions();
         if should_auto_check {
             app.check_for_updates(false);
         }
         app
+    }
+
+    /// Scans mod counts for all instances off the UI thread so Home cards never do disk I/O per frame.
+    pub fn refresh_all_instance_mod_counts(&mut self) {
+        let storage = self.storage.clone();
+        let ids: Vec<String> = self.instances.iter().map(|i| i.id.clone()).collect();
+        let tx = self.tx.clone();
+        self.runtime.spawn_blocking(move || {
+            let mut counts = HashMap::with_capacity(ids.len());
+            for id in ids {
+                let c = storage.count_instance_mods(&id);
+                counts.insert(id, c);
+            }
+            let _ = tx.send(AppMessage::InstanceModCountsScanned(counts));
+        });
+    }
+
+    /// Scans the 7 subfolder item counts for the Files tab off the UI thread.
+    pub fn refresh_detail_folder_counts(&mut self, instance_id: &str) {
+        let storage = self.storage.clone();
+        let inst_id = instance_id.to_string();
+        let tx = self.tx.clone();
+        self.detail_folder_counts_inst = Some(inst_id.clone());
+        self.runtime.spawn_blocking(move || {
+            let mut counts = HashMap::new();
+            if let Ok(inst_dir) = storage.ensure_instance_dirs(&inst_id) {
+                for sub in [
+                    "mods",
+                    "config",
+                    "resourcepacks",
+                    "datapacks",
+                    "shaderpacks",
+                    "saves",
+                    "logs",
+                ] {
+                    let c = std::fs::read_dir(inst_dir.join(sub))
+                        .map(|rd| rd.count())
+                        .unwrap_or(0);
+                    counts.insert(sub.to_string(), c);
+                }
+            }
+            let _ = tx.send(AppMessage::DetailFolderCountsScanned {
+                instance_id: inst_id,
+                counts,
+            });
+        });
     }
 
     // ---- Skin Selector, 3D Renderer, Editor, Stealer & History helpers ----
@@ -679,8 +765,12 @@ impl SimpleLauncherApp {
             h,
         );
         let img = egui::ColorImage::from_rgba_unmultiplied([w, h], &rgba);
-        self.skin_3d_texture =
-            Some(ctx.load_texture("skin_3d_stage", img, egui::TextureOptions::LINEAR));
+        if let Some(ref mut tex) = self.skin_3d_texture {
+            tex.set(img, egui::TextureOptions::LINEAR);
+        } else {
+            self.skin_3d_texture =
+                Some(ctx.load_texture("skin_3d_stage", img, egui::TextureOptions::LINEAR));
+        }
         self.skin_3d_dirty = false;
         self.skin_preview_dirty = false;
     }
@@ -705,22 +795,29 @@ impl SimpleLauncherApp {
     pub fn ensure_default_skin_texture(
         &mut self,
         ctx: &egui::Context,
-        ds: &OfficialDefaultSkin,
-    ) -> egui::TextureHandle {
-        if let Some(tex) = self.default_skin_textures.get(&ds.slug) {
-            return tex.clone();
+        idx: usize,
+    ) -> Option<egui::TextureHandle> {
+        let slug = self.official_default_skins.get(idx)?.slug.clone();
+        if let Some(tex) = self.default_skin_textures.get(&slug) {
+            return Some(tex.clone());
         }
+        if self.skin_thumbs_budget_remaining == 0 {
+            ctx.request_repaint();
+            return None;
+        }
+        self.skin_thumbs_budget_remaining -= 1;
+        let ds = &self.official_default_skins[idx];
         let (w, h) = (112usize, 136usize);
         let rendered =
             skins::render_3d_character_rgba(&ds.rgba, ds.variant, -0.38, 0.14, true, None, w, h);
         let tex = ctx.load_texture(
-            format!("official_default_skin_{}", ds.slug),
+            format!("official_default_skin_{}", slug),
             egui::ColorImage::from_rgba_unmultiplied([w, h], &rendered),
             egui::TextureOptions::LINEAR,
         );
-        self.default_skin_textures
-            .insert(ds.slug.clone(), tex.clone());
-        tex
+        self.default_skin_textures.insert(slug, tex.clone());
+        ctx.request_repaint();
+        Some(tex)
     }
 
     pub fn refresh_account_capes(&mut self) {
@@ -760,15 +857,24 @@ impl SimpleLauncherApp {
         if let Some(tex) = self.cape_preview_textures.get(&entry.id) {
             return Some(tex.clone());
         }
+        if self.cape_failed.contains(&entry.id) {
+            return None;
+        }
         let path = self.storage.custom_cape_file_path(&entry.id);
-        let bytes = std::fs::read(&path).ok()?;
+        let Ok(bytes) = std::fs::read(&path) else {
+            self.cape_failed.insert(entry.id.clone());
+            return None;
+        };
         if let Some(rgba64) = skins::decode_cape_to_64x32_rgba(&bytes) {
             self.cape_rgba_cache.insert(entry.id.clone(), rgba64);
             if self.selected_cape_id.as_deref() == Some(entry.id.as_str()) {
                 self.skin_3d_dirty = true;
             }
         }
-        let (w, h, prev) = skins::render_cape_preview_10x16(&bytes)?;
+        let Some((w, h, prev)) = skins::render_cape_preview_10x16(&bytes) else {
+            self.cape_failed.insert(entry.id.clone());
+            return None;
+        };
         let tex = ctx.load_texture(
             format!("custom_cape_prev_{}", entry.id),
             egui::ColorImage::from_rgba_unmultiplied([w, h], &prev),
@@ -950,6 +1056,9 @@ impl SimpleLauncherApp {
         if let Some(tex) = self.cape_preview_textures.get(&cape.id) {
             return Some(tex.clone());
         }
+        if self.cape_failed.contains(&cape.id) || self.cape_in_flight.contains(&cape.id) {
+            return None;
+        }
         // Check local cache first
         let path = self.storage.cape_file_path(&cape.id);
         if let Ok(bytes) = std::fs::read(&path) {
@@ -971,22 +1080,27 @@ impl SimpleLauncherApp {
             }
         }
         // Background fetch from Mojang cape CDN
-        if !cape.url.is_empty() && !self.cape_in_flight.contains(&cape.id) {
+        if !cape.url.is_empty() {
             self.cape_in_flight.insert(cape.id.clone());
             let client = self.http.clone();
             let storage = self.storage.clone();
             let cape_clone = cape.clone();
             let tx = self.tx.clone();
             self.runtime.spawn(async move {
-                if let Ok(png_bytes) =
-                    skins::ensure_cape_png_cached(&client, &storage, &cape_clone).await
-                {
-                    let _ = tx.send(AppMessage::CapeTextureLoaded {
-                        cape_id: cape_clone.id,
-                        png_bytes,
-                    });
+                match skins::ensure_cape_png_cached(&client, &storage, &cape_clone).await {
+                    Ok(png_bytes) => {
+                        let _ = tx.send(AppMessage::CapeTextureLoaded {
+                            cape_id: cape_clone.id,
+                            png_bytes,
+                        });
+                    }
+                    Err(_) => {
+                        let _ = tx.send(AppMessage::CapeTextureFailed(cape_clone.id));
+                    }
                 }
             });
+        } else {
+            self.cape_failed.insert(cape.id.clone());
         }
         None
     }
@@ -1067,23 +1181,40 @@ impl SimpleLauncherApp {
     pub fn ensure_history_skin_texture(
         &mut self,
         ctx: &egui::Context,
-        entry: &SkinHistoryEntry,
+        idx: usize,
     ) -> Option<egui::TextureHandle> {
-        if let Some(tex) = self.history_skin_textures.get(&entry.id) {
+        let (entry_id, variant) = {
+            let e = self.skin_history.get(idx)?;
+            (e.id.clone(), e.variant)
+        };
+        if let Some(tex) = self.history_skin_textures.get(&entry_id) {
             return Some(tex.clone());
         }
-        let bytes = std::fs::read(self.storage.skin_file_path(&entry.id)).ok()?;
-        let rgba = skins::decode_skin_to_64x64_rgba(&bytes).ok()?;
+        if self.history_skin_failed.contains(&entry_id) {
+            return None;
+        }
+        if self.skin_thumbs_budget_remaining == 0 {
+            ctx.request_repaint();
+            return None;
+        }
+        self.skin_thumbs_budget_remaining -= 1;
+        let Ok(bytes) = std::fs::read(self.storage.skin_file_path(&entry_id)) else {
+            self.history_skin_failed.insert(entry_id);
+            return None;
+        };
+        let Ok(rgba) = skins::decode_skin_to_64x64_rgba(&bytes) else {
+            self.history_skin_failed.insert(entry_id);
+            return None;
+        };
         let (w, h) = (112usize, 136usize);
-        let prev =
-            skins::render_3d_character_rgba(&rgba, entry.variant, -0.38, 0.14, true, None, w, h);
+        let prev = skins::render_3d_character_rgba(&rgba, variant, -0.38, 0.14, true, None, w, h);
         let tex = ctx.load_texture(
-            format!("skin_hist_{}", entry.id),
+            format!("skin_hist_{}", entry_id),
             egui::ColorImage::from_rgba_unmultiplied([w, h], &prev),
             egui::TextureOptions::LINEAR,
         );
-        self.history_skin_textures
-            .insert(entry.id.clone(), tex.clone());
+        self.history_skin_textures.insert(entry_id, tex.clone());
+        ctx.request_repaint();
         Some(tex)
     }
 
@@ -1095,6 +1226,11 @@ impl SimpleLauncherApp {
         if let Some(tex) = self.account_avatar_textures.get(&acc.id) {
             return Some(tex.clone());
         }
+        if self.account_avatar_missing.contains(&acc.id)
+            || self.account_avatar_in_flight.contains(&acc.id)
+        {
+            return None;
+        }
         let avatar_path = self.storage.account_avatar_path(&acc.id);
         if let Ok(bytes) = std::fs::read(&avatar_path) {
             if let Ok(img) = image::load_from_memory(&bytes) {
@@ -1102,7 +1238,10 @@ impl SimpleLauncherApp {
                 let (w, h) = rgba.dimensions();
                 let tex = ctx.load_texture(
                     format!("acc_avatar_{}", acc.id),
-                    egui::ColorImage::from_rgba_unmultiplied([w as usize, h as usize], &rgba.into_raw()),
+                    egui::ColorImage::from_rgba_unmultiplied(
+                        [w as usize, h as usize],
+                        &rgba.into_raw(),
+                    ),
                     egui::TextureOptions::NEAREST,
                 );
                 self.account_avatar_textures
@@ -1111,7 +1250,7 @@ impl SimpleLauncherApp {
             }
         }
         // Background fetch real Minecraft player skin head for Microsoft accounts
-        if acc.kind == AccountKind::Microsoft && !self.account_avatar_in_flight.contains(&acc.id) {
+        if acc.kind == AccountKind::Microsoft {
             self.account_avatar_in_flight.insert(acc.id.clone());
             let client = self.http.clone();
             let tx = self.tx.clone();
@@ -1119,13 +1258,20 @@ impl SimpleLauncherApp {
             let uuid = acc.uuid.clone();
             let uname = acc.username.clone();
             self.runtime.spawn(async move {
-                if let Ok(s) = skins::fetch_skin_by_uuid(&client, &uuid, Some(&uname)).await {
-                    let _ = tx.send(AppMessage::AccountAvatarFetched {
-                        account_id: acc_id,
-                        png_bytes: s.png_bytes,
-                    });
+                match skins::fetch_skin_by_uuid(&client, &uuid, Some(&uname)).await {
+                    Ok(s) => {
+                        let _ = tx.send(AppMessage::AccountAvatarFetched {
+                            account_id: acc_id,
+                            png_bytes: s.png_bytes,
+                        });
+                    }
+                    Err(_) => {
+                        let _ = tx.send(AppMessage::AccountAvatarFailed(acc_id));
+                    }
                 }
             });
+        } else {
+            self.account_avatar_missing.insert(acc.id.clone());
         }
         None
     }
@@ -1467,9 +1613,18 @@ impl SimpleLauncherApp {
         if let Some(tex) = self.instance_icon_textures.get(&inst.id) {
             return Some(tex.clone());
         }
+        if self.instance_icon_failed.contains(&inst.id) {
+            return None;
+        }
         let path = self.storage.instance_custom_icon_path(&inst.id, rel);
-        let bytes = std::fs::read(&path).ok()?;
-        let img = image::load_from_memory(&bytes).ok()?;
+        let Ok(bytes) = std::fs::read(&path) else {
+            self.instance_icon_failed.insert(inst.id.clone());
+            return None;
+        };
+        let Ok(img) = image::load_from_memory(&bytes) else {
+            self.instance_icon_failed.insert(inst.id.clone());
+            return None;
+        };
         let rgba = img.to_rgba8();
         let (w, h) = rgba.dimensions();
         let color_img =
@@ -1498,6 +1653,7 @@ impl SimpleLauncherApp {
                     inst.custom_icon = Some(rel);
                 }
                 self.instance_icon_textures.remove(instance_id);
+                self.instance_icon_failed.remove(instance_id);
                 let _ = self.storage.save_instances(&self.instances);
                 self.push_toast("Custom icon updated.", false);
             }
@@ -1698,6 +1854,7 @@ impl SimpleLauncherApp {
 
         let new_id = inst.id.clone();
         self.instances.insert(0, inst);
+        self.instance_mod_counts.insert(new_id.clone(), 0);
         let _ = self.storage.save_instances(&self.instances);
         if self.modrinth_target_instance_id.is_none() {
             self.select_modrinth_target_instance(&new_id);
@@ -1713,107 +1870,98 @@ impl SimpleLauncherApp {
         self.detail_mod_search.clear();
         self.detail_filter_disabled_only = false;
         self.confirm_delete_instance_id = None;
-        self.scan_current_detail_content(instance_id);
+        self.detail_mods.clear();
+        self.detail_installed_norm_keys.clear();
+        self.detail_installed_norm_stems.clear();
+        self.detail_folder_counts.clear();
+        self.detail_folder_counts_inst = None;
         self.active_tab = ActiveTab::InstanceDetail(instance_id.to_string());
+        self.scan_current_detail_content(instance_id);
     }
 
     pub fn scan_current_detail_content(&mut self, instance_id: &str) {
-        self.detail_mods = match self.detail_content_type {
-            ModrinthProjectType::Mod => self.storage.scan_instance_mods(instance_id),
-            other => self
-                .storage
-                .scan_instance_pack_files(instance_id, other.instance_subdir()),
-        };
-
-        // Queue one background Modrinth SHA-1 batch lookup for any installed mod/pack
-        // that did not ship an embedded icon inside its .jar/.zip.
-        let mut to_lookup: Vec<(String, PathBuf)> = Vec::new();
-        for m in &self.detail_mods {
-            if m.icon_bytes.is_some() {
-                continue;
-            }
-            let key = m.path.to_string_lossy().to_string();
-            if self.mod_icon_textures.contains_key(&key)
-                || self.mod_icon_urls.contains_key(&key)
-                || self.mod_icon_lookup_attempted.contains(&key)
-            {
-                continue;
-            }
-            self.mod_icon_lookup_attempted.insert(key.clone());
-            to_lookup.push((key, m.path.clone()));
-        }
-
-        if !to_lookup.is_empty() {
-            let client = self.http.clone();
-            let tx = self.tx.clone();
-            self.runtime.spawn(async move {
-                use sha1::Digest as _;
-                let mut hash_to_keys: HashMap<String, Vec<String>> = HashMap::new();
-                for (key, path) in to_lookup {
-                    if let Ok(bytes) = tokio::fs::read(&path).await {
-                        let mut h = sha1::Sha1::new();
-                        h.update(&bytes);
-                        let sha1_hex = hex::encode(h.finalize());
-                        hash_to_keys.entry(sha1_hex).or_default().push(key);
-                    }
-                }
-                if hash_to_keys.is_empty() {
-                    return;
-                }
-                let hashes: Vec<String> = hash_to_keys.keys().cloned().collect();
-                let mut resolved = Vec::new();
-                for chunk in hashes.chunks(100) {
-                    if let Ok(found) = modrinth::lookup_icons_by_sha1(&client, chunk).await {
-                        for (sha1_hex, icon_url) in found {
-                            if let Some(keys) = hash_to_keys.get(&sha1_hex) {
-                                for k in keys {
-                                    resolved.push((k.clone(), icon_url.clone()));
-                                }
-                            }
-                        }
-                    }
-                }
-                if !resolved.is_empty() {
-                    let _ = tx.send(AppMessage::ModIconsResolved(resolved));
-                }
+        self.detail_scanning = true;
+        let storage = self.storage.clone();
+        let inst_id = instance_id.to_string();
+        let content_type = self.detail_content_type;
+        let tx = self.tx.clone();
+        self.runtime.spawn_blocking(move || {
+            let mods = match content_type {
+                ModrinthProjectType::Mod => storage.scan_instance_mods(&inst_id),
+                other => storage.scan_instance_pack_files(&inst_id, other.instance_subdir()),
+            };
+            let _ = tx.send(AppMessage::DetailContentScanned {
+                instance_id: inst_id,
+                content_type,
+                mods,
             });
+        });
+    }
+
+    fn rebuild_installed_lookup_cache(&mut self) {
+        self.detail_installed_norm_keys.clear();
+        self.detail_installed_norm_stems.clear();
+        for m in &self.detail_mods {
+            if let Some(ref mid) = m.mod_id {
+                let nm = norm_mod_key(mid);
+                if !nm.is_empty() {
+                    self.detail_installed_norm_keys.insert(nm);
+                }
+            }
+            let dn = norm_mod_key(&m.display_name);
+            if !dn.is_empty() {
+                self.detail_installed_norm_keys.insert(dn);
+            }
+            let stem = norm_mod_key(
+                m.file_name
+                    .trim_end_matches(".disabled")
+                    .trim_end_matches(".jar")
+                    .trim_end_matches(".zip"),
+            );
+            if !stem.is_empty() {
+                self.detail_installed_norm_stems.push(stem);
+            }
         }
     }
 
-    /// Returns the cached texture for an installed mod/pack (preferring its embedded
-    /// `.jar`/`.zip` icon, then its resolved Modrinth icon URL).
-    pub fn ensure_installed_mod_icon(
+    /// Returns the cached texture for `self.detail_mods[idx]` (decoding embedded `.jar`/`.zip`
+    /// icon bytes once and immediately releasing raw PNG bytes, or falling back to Modrinth icon URL).
+    pub fn ensure_installed_mod_icon_at(
         &mut self,
         ctx: &egui::Context,
-        m: &InstalledMod,
+        idx: usize,
     ) -> Option<egui::TextureHandle> {
-        let key = m.path.to_string_lossy().to_string();
+        let key = self.detail_mods.get(idx)?.path.to_string_lossy().to_string();
         if let Some(tex) = self.mod_icon_textures.get(&key) {
             return Some(tex.clone());
         }
-        if let Some(ref bytes) = m.icon_bytes {
-            if let Ok(img) = image::load_from_memory(bytes) {
-                let (orig_w, orig_h) = (img.width(), img.height());
-                let filter = if orig_w <= 64 && orig_h <= 64 {
-                    image::imageops::FilterType::Nearest
+        if !self.mod_icon_failed.contains(&key) {
+            if let Some(bytes) = self.detail_mods[idx].icon_bytes.take() {
+                if let Ok(img) = image::load_from_memory(&bytes) {
+                    let (orig_w, orig_h) = (img.width(), img.height());
+                    let filter = if orig_w <= 64 && orig_h <= 64 {
+                        image::imageops::FilterType::Nearest
+                    } else {
+                        image::imageops::FilterType::Triangle
+                    };
+                    let resized = img.resize_to_fill(64, 64, filter);
+                    let rgba = resized.to_rgba8();
+                    let (w, h) = rgba.dimensions();
+                    let color_img = egui::ColorImage::from_rgba_unmultiplied(
+                        [w as usize, h as usize],
+                        &rgba.into_raw(),
+                    );
+                    let tex_opts = if orig_w <= 64 && orig_h <= 64 {
+                        egui::TextureOptions::NEAREST
+                    } else {
+                        egui::TextureOptions::LINEAR
+                    };
+                    let tex = ctx.load_texture(format!("mod_icon_{}", key), color_img, tex_opts);
+                    self.mod_icon_textures.insert(key, tex.clone());
+                    return Some(tex);
                 } else {
-                    image::imageops::FilterType::Triangle
-                };
-                let resized = img.resize_to_fill(64, 64, filter);
-                let rgba = resized.to_rgba8();
-                let (w, h) = rgba.dimensions();
-                let color_img = egui::ColorImage::from_rgba_unmultiplied(
-                    [w as usize, h as usize],
-                    &rgba.into_raw(),
-                );
-                let tex_opts = if orig_w <= 64 && orig_h <= 64 {
-                    egui::TextureOptions::NEAREST
-                } else {
-                    egui::TextureOptions::LINEAR
-                };
-                let tex = ctx.load_texture(format!("mod_icon_{}", key), color_img, tex_opts);
-                self.mod_icon_textures.insert(key, tex.clone());
-                return Some(tex);
+                    self.mod_icon_failed.insert(key.clone());
+                }
             }
         }
         if let Some(url) = self.mod_icon_urls.get(&key).cloned() {
@@ -1881,34 +2029,23 @@ impl SimpleLauncherApp {
     }
 
     pub fn is_modrinth_hit_installed(&self, hit: &ModrinthSearchHit) -> bool {
-        let norm = |s: &str| -> String {
-            s.chars()
-                .filter(|c| c.is_alphanumeric())
-                .map(|c| c.to_ascii_lowercase())
-                .collect()
-        };
-        let hit_slug = norm(&hit.slug);
-        let hit_title = norm(&hit.title);
+        let hit_slug = norm_mod_key(&hit.slug);
+        let hit_title = norm_mod_key(&hit.title);
         if hit_slug.is_empty() && hit_title.is_empty() {
             return false;
         }
-        self.detail_mods.iter().any(|m| {
-            if let Some(ref mid) = m.mod_id {
-                let nm = norm(mid);
-                if !nm.is_empty() && (nm == hit_slug || nm == hit_title) {
-                    return true;
-                }
-            }
-            let dn = norm(&m.display_name);
-            let fn_stem = norm(
-                m.file_name
-                    .trim_end_matches(".disabled")
-                    .trim_end_matches(".jar")
-                    .trim_end_matches(".zip"),
-            );
-            (!dn.is_empty() && (dn == hit_title || dn == hit_slug))
-                || (!hit_slug.is_empty() && fn_stem.starts_with(&hit_slug))
-        })
+        if (!hit_slug.is_empty() && self.detail_installed_norm_keys.contains(&hit_slug))
+            || (!hit_title.is_empty() && self.detail_installed_norm_keys.contains(&hit_title))
+        {
+            return true;
+        }
+        if !hit_slug.is_empty() {
+            return self
+                .detail_installed_norm_stems
+                .iter()
+                .any(|stem| stem.starts_with(&hit_slug));
+        }
+        false
     }
 
     pub fn open_export_modal(&mut self, instance_id: &str, fmt: ExportFormat) {
@@ -2014,12 +2151,15 @@ impl SimpleLauncherApp {
         let copy_name = copy.name.clone();
         self.instances.insert(0, copy);
         let _ = self.storage.save_instances(&self.instances);
+        self.refresh_all_instance_mod_counts();
         self.push_toast(format!("Duplicated as '{}'.", copy_name), false);
     }
 
     pub fn delete_instance(&mut self, instance_id: &str) {
         self.instances.retain(|i| i.id != instance_id);
         self.instance_icon_textures.remove(instance_id);
+        self.instance_icon_failed.remove(instance_id);
+        self.instance_mod_counts.remove(instance_id);
         let _ = self.storage.save_instances(&self.instances);
         let _ = self.storage.delete_instance_files(instance_id);
         if self.modrinth_target_instance_id.as_deref() == Some(instance_id) {
@@ -2300,7 +2440,10 @@ impl SimpleLauncherApp {
     }
 
     pub fn ensure_icon_requested(&mut self, url: &str) {
-        if self.icon_textures.contains_key(url) || self.icon_in_flight.contains(url) {
+        if self.icon_textures.contains_key(url)
+            || self.icon_in_flight.contains(url)
+            || self.icon_failed.contains(url)
+        {
             return;
         }
         self.icon_in_flight.insert(url.to_string());
@@ -2309,6 +2452,7 @@ impl SimpleLauncherApp {
         let tx = self.tx.clone();
 
         self.runtime.spawn(async move {
+            let mut decoded = None;
             if let Ok(resp) = client.get(&url_owned).send().await {
                 if resp.status().is_success() {
                     if let Ok(bytes) = resp.bytes().await {
@@ -2320,15 +2464,20 @@ impl SimpleLauncherApp {
                             );
                             let rgba = resized.to_rgba8();
                             let (w, h) = rgba.dimensions();
-                            let _ = tx.send(AppMessage::IconLoaded {
-                                url: url_owned,
-                                rgba: rgba.into_raw(),
-                                width: w as usize,
-                                height: h as usize,
-                            });
+                            decoded = Some((rgba.into_raw(), w as usize, h as usize));
                         }
                     }
                 }
+            }
+            if let Some((rgba, width, height)) = decoded {
+                let _ = tx.send(AppMessage::IconLoaded {
+                    url: url_owned,
+                    rgba,
+                    width,
+                    height,
+                });
+            } else {
+                let _ = tx.send(AppMessage::IconFailed(url_owned));
             }
         });
     }
@@ -2636,6 +2785,8 @@ impl SimpleLauncherApp {
                             self.push_log(LogLevel::System, format!("{} -> {:?}", note, files));
                             if self.active_tab == ActiveTab::InstanceDetail(instance_id.clone()) {
                                 self.scan_current_detail_content(&instance_id);
+                            } else {
+                                self.refresh_all_instance_mod_counts();
                             }
                         }
                         Err(e) => {
@@ -2664,6 +2815,7 @@ impl SimpleLauncherApp {
                             let name = inst.name.clone();
                             self.instances.insert(0, inst);
                             let _ = self.storage.save_instances(&self.instances);
+                            self.refresh_all_instance_mod_counts();
                             self.push_toast(format!("Installed '{}'.", name), false);
                             self.active_tab = ActiveTab::Home;
                         }
@@ -2680,6 +2832,7 @@ impl SimpleLauncherApp {
                             let name = report.instance.name.clone();
                             self.instances.insert(0, report.instance.clone());
                             let _ = self.storage.save_instances(&self.instances);
+                            self.refresh_all_instance_mod_counts();
                             self.push_log(
                                 LogLevel::System,
                                 format!(
@@ -2735,9 +2888,14 @@ impl SimpleLauncherApp {
                     png_bytes,
                 } => {
                     self.account_avatar_in_flight.remove(&account_id);
+                    self.account_avatar_missing.remove(&account_id);
                     if self.storage.save_account_avatar(&account_id, &png_bytes).is_ok() {
                         self.account_avatar_textures.remove(&account_id);
                     }
+                }
+                AppMessage::AccountAvatarFailed(account_id) => {
+                    self.account_avatar_in_flight.remove(&account_id);
+                    self.account_avatar_missing.insert(account_id);
                 }
                 AppMessage::IconLoaded {
                     url,
@@ -2754,11 +2912,97 @@ impl SimpleLauncherApp {
                     );
                     self.icon_textures.insert(url, tex);
                 }
+                AppMessage::IconFailed(url) => {
+                    self.icon_in_flight.remove(&url);
+                    self.icon_failed.insert(url);
+                }
                 AppMessage::ModIconsResolved(items) => {
                     for (path_key, url) in items {
                         self.mod_icon_urls.insert(path_key, url.clone());
                         self.ensure_icon_requested(&url);
                     }
+                }
+                AppMessage::DetailContentScanned {
+                    instance_id,
+                    content_type,
+                    mods,
+                } => {
+                    self.detail_scanning = false;
+                    if content_type == ModrinthProjectType::Mod {
+                        self.instance_mod_counts
+                            .insert(instance_id.clone(), mods.len());
+                    }
+                    if self.active_tab == ActiveTab::InstanceDetail(instance_id)
+                        && self.detail_content_type == content_type
+                    {
+                        self.detail_mods = mods;
+                        self.rebuild_installed_lookup_cache();
+
+                        let mut to_lookup: Vec<(String, PathBuf)> = Vec::new();
+                        for m in &self.detail_mods {
+                            if m.icon_bytes.is_some() {
+                                continue;
+                            }
+                            let key = m.path.to_string_lossy().to_string();
+                            if self.mod_icon_textures.contains_key(&key)
+                                || self.mod_icon_urls.contains_key(&key)
+                                || self.mod_icon_lookup_attempted.contains(&key)
+                            {
+                                continue;
+                            }
+                            self.mod_icon_lookup_attempted.insert(key.clone());
+                            to_lookup.push((key, m.path.clone()));
+                        }
+
+                        if !to_lookup.is_empty() {
+                            let client = self.http.clone();
+                            let tx = self.tx.clone();
+                            self.runtime.spawn(async move {
+                                use sha1::Digest as _;
+                                let mut hash_to_keys: HashMap<String, Vec<String>> = HashMap::new();
+                                for (key, path) in to_lookup {
+                                    if let Ok(bytes) = tokio::fs::read(&path).await {
+                                        let mut h = sha1::Sha1::new();
+                                        h.update(&bytes);
+                                        let sha1_hex = hex::encode(h.finalize());
+                                        hash_to_keys.entry(sha1_hex).or_default().push(key);
+                                    }
+                                }
+                                if hash_to_keys.is_empty() {
+                                    return;
+                                }
+                                let hashes: Vec<String> = hash_to_keys.keys().cloned().collect();
+                                let mut resolved = Vec::new();
+                                for chunk in hashes.chunks(100) {
+                                    if let Ok(found) =
+                                        modrinth::lookup_icons_by_sha1(&client, chunk).await
+                                    {
+                                        for (sha1_hex, icon_url) in found {
+                                            if let Some(keys) = hash_to_keys.get(&sha1_hex) {
+                                                for k in keys {
+                                                    resolved.push((k.clone(), icon_url.clone()));
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                                if !resolved.is_empty() {
+                                    let _ = tx.send(AppMessage::ModIconsResolved(resolved));
+                                }
+                            });
+                        }
+                    }
+                }
+                AppMessage::DetailFolderCountsScanned {
+                    instance_id,
+                    counts,
+                } => {
+                    if self.active_tab == ActiveTab::InstanceDetail(instance_id) {
+                        self.detail_folder_counts = counts;
+                    }
+                }
+                AppMessage::InstanceModCountsScanned(counts) => {
+                    self.instance_mod_counts = counts;
                 }
                 AppMessage::MsDeviceCodeReady(res) => match res {
                     Ok(prompt) => {
@@ -2952,6 +3196,7 @@ impl SimpleLauncherApp {
                 }
                 AppMessage::CapeTextureLoaded { cape_id, png_bytes } => {
                     self.cape_in_flight.remove(&cape_id);
+                    self.cape_failed.remove(&cape_id);
                     if let Some(rgba64) = skins::decode_cape_to_64x32_rgba(&png_bytes) {
                         self.cape_rgba_cache.insert(cape_id.clone(), rgba64);
                         if self.selected_cape_id.as_deref() == Some(cape_id.as_str()) {
@@ -2966,6 +3211,10 @@ impl SimpleLauncherApp {
                         );
                         self.cape_preview_textures.insert(cape_id, tex);
                     }
+                }
+                AppMessage::CapeTextureFailed(cape_id) => {
+                    self.cape_in_flight.remove(&cape_id);
+                    self.cape_failed.insert(cape_id);
                 }
                 AppMessage::CapeApplied { cape_name, result } => {
                     self.cape_applying = false;
@@ -3037,6 +3286,8 @@ impl SimpleLauncherApp {
                             );
                             if self.active_tab == ActiveTab::InstanceDetail(instance_id.clone()) {
                                 self.scan_current_detail_content(&instance_id);
+                            } else {
+                                self.refresh_all_instance_mod_counts();
                             }
                         }
                         Err(e) => {
@@ -3181,9 +3432,10 @@ impl SimpleLauncherApp {
 
 impl eframe::App for SimpleLauncherApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.skin_thumbs_budget_remaining = 1;
         self.process_messages(ctx);
 
-        if self.progress.active
+        let has_fast_bg_work = self.progress.active
             || self.modrinth_loading
             || self.mc_versions_loading
             || self.create_loader_versions_loading
@@ -3194,15 +3446,20 @@ impl eframe::App for SimpleLauncherApp {
             || self.default_skins_loading
             || self.capes_loading
             || self.cape_applying
+            || self.detail_scanning
             || self.installing_cape_mod_key.is_some()
             || !self.installing_modrinth_ids.is_empty()
             || !self.icon_in_flight.is_empty()
             || !self.account_avatar_in_flight.is_empty()
-            || !self.cape_in_flight.is_empty()
-            || self.running_instance_id.is_some()
-            || !self.toasts.is_empty()
-        {
+            || !self.cape_in_flight.is_empty();
+
+        if has_fast_bg_work {
             ctx.request_repaint_after(std::time::Duration::from_millis(60));
+        } else if self.running_instance_id.is_some() {
+            // Gentle 4 Hz poll while Minecraft runs so the launcher uses near-zero CPU/GPU
+            ctx.request_repaint_after(std::time::Duration::from_millis(250));
+        } else if !self.toasts.is_empty() {
+            ctx.request_repaint_after(std::time::Duration::from_millis(500));
         }
 
         ui::sidebar::render_sidebar(self, ctx);
@@ -3459,4 +3716,11 @@ impl eframe::App for SimpleLauncherApp {
                 });
         }
     }
+}
+
+fn norm_mod_key(s: &str) -> String {
+    s.chars()
+        .filter(|c| c.is_alphanumeric())
+        .map(|c| c.to_ascii_lowercase())
+        .collect()
 }

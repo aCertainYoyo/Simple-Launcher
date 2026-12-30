@@ -1,6 +1,6 @@
 use crate::api::export::ExportFormat;
 use crate::app::{ActiveTab, InstanceDetailTab, SimpleLauncherApp};
-use crate::models::{Instance, LoaderType};
+use crate::models::LoaderType;
 use crate::ui::instance_detail::render_export_and_rename_modals;
 use crate::ui::theme::{
     green_button, loader_color, page_title, panel_card, tag_badge, three_dots_menu_button, Palette,
@@ -75,10 +75,11 @@ pub fn render_home(app: &mut SimpleLauncherApp, ui: &mut egui::Ui) {
     ui.add_space(10.0);
 
     let query = app.home_search.trim().to_ascii_lowercase();
-    let filtered: Vec<Instance> = app
+    let filtered_indices: Vec<usize> = app
         .instances
         .iter()
-        .filter(|inst| {
+        .enumerate()
+        .filter(|(_, inst)| {
             if let Some(lf) = app.home_loader_filter {
                 if inst.loader != lf {
                     return false;
@@ -95,10 +96,10 @@ pub fn render_home(app: &mut SimpleLauncherApp, ui: &mut egui::Ui) {
             }
             true
         })
-        .cloned()
+        .map(|(i, _)| i)
         .collect();
 
-    if filtered.is_empty() {
+    if filtered_indices.is_empty() {
         panel_card().show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.vertical_centered(|ui| {
@@ -161,15 +162,32 @@ pub fn render_home(app: &mut SimpleLauncherApp, ui: &mut egui::Ui) {
             let card_w = ((avail_w - (cols.saturating_sub(1) as f32) * 10.0) / cols as f32)
                 .max(230.0);
 
-            for chunk in filtered.chunks(cols) {
+            // Pre-warm custom icons for visible instances once (zero disk I/O after first load)
+            for &idx in &filtered_indices {
+                if app.instances[idx].custom_icon.is_some()
+                    && !app.instance_icon_textures.contains_key(&app.instances[idx].id)
+                    && !app.instance_icon_failed.contains(&app.instances[idx].id)
+                {
+                    let inst_snap = app.instances[idx].clone();
+                    let _ = app.ensure_instance_icon(ui.ctx(), &inst_snap);
+                }
+            }
+
+            for chunk in filtered_indices.chunks(cols) {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 10.0;
-                    for inst in chunk {
+                    for &idx in chunk {
+                        let inst = &app.instances[idx];
                         let accent = Palette::INSTANCE_COLORS
                             [inst.icon_color_idx % Palette::INSTANCE_COLORS.len()];
                         let is_running = app.running_instance_id.as_deref() == Some(&inst.id);
                         let is_busy = app.progress.active;
-                        let mod_count = app.storage.count_instance_mods(&inst.id);
+                        let mod_count = app
+                            .instance_mod_counts
+                            .get(&inst.id)
+                            .copied()
+                            .unwrap_or(0);
+                        let icon_tex = app.instance_icon_textures.get(&inst.id).cloned();
 
                         let mut card_frame = egui::Frame::none()
                             .fill(Palette::BG_SURFACE)
@@ -198,9 +216,9 @@ pub fn render_home(app: &mut SimpleLauncherApp, ui: &mut egui::Ui) {
                                 // Top header: icon + instance name + loader/version
                                 ui.horizontal(|ui| {
                                     let icon_size = Vec2::splat(44.0);
-                                    if let Some(tex) = app.ensure_instance_icon(ui.ctx(), inst) {
+                                    if let Some(ref tex) = icon_tex {
                                         ui.add(
-                                            egui::Image::new(&tex)
+                                            egui::Image::new(tex)
                                                 .fit_to_exact_size(icon_size)
                                                 .rounding(Rounding::same(8.0)),
                                         );

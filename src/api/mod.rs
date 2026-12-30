@@ -13,7 +13,7 @@ use sha1::Digest as _;
 use std::path::Path;
 use tokio::io::AsyncWriteExt;
 
-pub const USER_AGENT: &str = "SimpleLauncher/1.2.10 (https://github.com/aCertainYoyo/Simple-Launcher)";
+pub const USER_AGENT: &str = "SimpleLauncher/1.2.11 (https://github.com/aCertainYoyo/Simple-Launcher)";
 
 pub fn build_http_client() -> Result<Client> {
     Client::builder()

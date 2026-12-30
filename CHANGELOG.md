@@ -1,5 +1,14 @@
 # Changelog
 
+## v1.2.11
+
+### What's New
+- **Major UI & Memory Performance Overhaul**:
+  - **Zero Per-Frame Disk I/O**: Cached Home instance mod counts, Files tab subfolder counts, and negative texture-miss caches for avatars, icons, capes, and skins so the UI render loop never blocks on filesystem calls.
+  - **Async `.jar` Scanning**: Opening an instance or refreshing content now parses `.jar` metadata and embedded icons on a background worker thread so clicking instances is instant with no UI freeze.
+  - **Virtualized Lists & Zero Per-Frame Clones**: Virtualized the Content mods table, Browse Mods & inline Add Content lists, Console, and Instance Logs using `show_rows` (only laying out visible rows), eliminated per-frame cloning of `InstalledMod` PNG icon bytes / `ModrinthSearchHit` / `OfficialDefaultSkin`, freed raw mod icon PNG bytes right after GPU upload, and precomputed an O(1) installed-mod lookup set.
+  - **Smooth 3D Skins & Zero Idle Spin**: Fixed an in-flight cache leak that could keep the launcher repainting every 60ms forever after a failed icon/avatar fetch, reduced repaint polling while Minecraft is running to 4 Hz (0% idle CPU when inactive), updated the 3D skin stage texture in-place while rotating, and progressively streams 3D skin thumbnails across frames so opening Skins never stalls.
+
 ## v1.2.10
 
 ### What's New

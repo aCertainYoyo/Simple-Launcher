@@ -35,6 +35,17 @@ pub fn render_console(app: &mut SimpleLauncherApp, ui: &mut egui::Ui) {
     ui.add_space(8.0);
 
     let filter = app.console_filter.trim().to_ascii_lowercase();
+    let filtered_indices: Vec<usize> = if filter.is_empty() {
+        (0..app.logs.len()).collect()
+    } else {
+        app.logs
+            .iter()
+            .enumerate()
+            .filter(|(_, e)| e.message.to_ascii_lowercase().contains(&filter))
+            .map(|(i, _)| i)
+            .collect()
+    };
+
     egui::Frame::none()
         .fill(Palette::BG_INPUT)
         .stroke(Stroke::new(1.0_f32, Palette::BORDER))
@@ -42,30 +53,32 @@ pub fn render_console(app: &mut SimpleLauncherApp, ui: &mut egui::Ui) {
         .inner_margin(Margin::same(10.0))
         .show(ui, |ui| {
             ui.set_min_size(ui.available_size());
-            egui::ScrollArea::vertical()
-                .stick_to_bottom(app.console_auto_scroll)
-                .auto_shrink([false, false])
-                .show(ui, |ui| {
-                    if app.logs.is_empty() {
-                        ui.label(
-                            egui::RichText::new("No logs yet. Launch an instance to view output.")
-                                .monospace()
-                                .color(Palette::TEXT_MUTED),
-                        );
+            if filtered_indices.is_empty() {
+                ui.label(
+                    egui::RichText::new(if app.logs.is_empty() {
+                        "No logs yet. Launch an instance to view output."
                     } else {
-                        for entry in &app.logs {
-                            if !filter.is_empty()
-                                && !entry.message.to_ascii_lowercase().contains(&filter)
-                            {
-                                continue;
-                            }
+                        "No log lines match the filter."
+                    })
+                    .monospace()
+                    .color(Palette::TEXT_MUTED),
+                );
+            } else {
+                ui.spacing_mut().item_spacing.y = 2.0;
+                egui::ScrollArea::vertical()
+                    .id_salt("console_logs_scroll")
+                    .stick_to_bottom(app.console_auto_scroll)
+                    .auto_shrink([false, false])
+                    .show_rows(ui, 16.0, filtered_indices.len(), |ui, row_range| {
+                        for row_idx in row_range {
+                            let entry = &app.logs[filtered_indices[row_idx]];
                             let color = match entry.level {
                                 LogLevel::Info => Color32::from_rgb(206, 212, 222),
                                 LogLevel::Warn => Palette::WARN,
                                 LogLevel::Error => Palette::DANGER,
                                 LogLevel::System => Palette::GREEN_BRIGHT,
                             };
-                            ui.horizontal_wrapped(|ui| {
+                            ui.horizontal(|ui| {
                                 ui.spacing_mut().item_spacing.x = 6.0;
                                 ui.label(
                                     egui::RichText::new(format!("[{}]", entry.timestamp))
@@ -73,15 +86,21 @@ pub fn render_console(app: &mut SimpleLauncherApp, ui: &mut egui::Ui) {
                                         .size(11.5)
                                         .color(Palette::TEXT_MUTED),
                                 );
-                                ui.label(
-                                    egui::RichText::new(&entry.message)
-                                        .monospace()
-                                        .size(12.0)
-                                        .color(color),
+                                let lbl = ui.add(
+                                    egui::Label::new(
+                                        egui::RichText::new(&entry.message)
+                                            .monospace()
+                                            .size(12.0)
+                                            .color(color),
+                                    )
+                                    .truncate(),
                                 );
+                                if entry.message.len() > 90 {
+                                    lbl.on_hover_text(&entry.message);
+                                }
                             });
                         }
-                    }
-                });
+                    });
+            }
         });
 }

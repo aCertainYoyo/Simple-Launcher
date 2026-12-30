@@ -245,157 +245,176 @@ pub fn render_browse(app: &mut SimpleLauncherApp, ui: &mut egui::Ui) {
     );
     ui.add_space(4.0);
 
-    let hits = app.modrinth_hits.clone();
+    let hit_count = app.modrinth_hits.len();
+    let has_more = (hit_count as u32) < app.modrinth_total_hits;
     let mut install_hit: Option<ModrinthSearchHit> = None;
     let mut inspect_hit: Option<ModrinthSearchHit> = None;
     let mut load_more = false;
+    let mut icons_to_request: Vec<String> = Vec::new();
 
     let card_inner_w = (ui.available_width() - 36.0).max(360.0);
     let right_w = 152.0_f32;
     let info_w = (card_inner_w - 52.0 - right_w - 22.0).max(160.0);
+    let scroll_max_h = if has_more {
+        (ui.available_height() - 40.0).max(160.0)
+    } else {
+        ui.available_height().max(160.0)
+    };
 
-    egui::ScrollArea::vertical().show(ui, |ui| {
-        for hit in &hits {
-            if let Some(ref icon_url) = hit.icon_url {
-                if !icon_url.is_empty() {
-                    app.ensure_icon_requested(icon_url);
-                }
-            }
-
-            row_card().show(ui, |ui| {
-                ui.set_min_width(card_inner_w);
-                ui.set_max_width(card_inner_w);
-                ui.horizontal(|ui| {
-                    let icon_size = Vec2::splat(52.0);
-                    let tex_opt = hit
-                        .icon_url
-                        .as_ref()
-                        .and_then(|u| app.icon_textures.get(u));
-                    if let Some(tex) = tex_opt {
-                        ui.add(
-                            egui::Image::new(tex)
-                                .fit_to_exact_size(icon_size)
-                                .rounding(Rounding::same(8.0)),
-                        );
-                    } else {
-                        let (rect, _) = ui.allocate_exact_size(icon_size, egui::Sense::hover());
-                        draw_cube_icon(ui.painter(), rect, Palette::TEXT_MUTED);
+    ui.spacing_mut().item_spacing.y = 6.0;
+    egui::ScrollArea::vertical()
+        .id_salt("standalone_modrinth_scroll")
+        .max_height(scroll_max_h)
+        .show_rows(ui, 80.0, hit_count, |ui, row_range| {
+            for idx in row_range {
+                let hit = &app.modrinth_hits[idx];
+                if let Some(ref icon_url) = hit.icon_url {
+                    if !icon_url.is_empty()
+                        && !app.icon_textures.contains_key(icon_url)
+                        && !app.icon_in_flight.contains(icon_url)
+                        && !app.icon_failed.contains(icon_url)
+                    {
+                        icons_to_request.push(icon_url.clone());
                     }
+                }
 
-                    ui.add_space(6.0);
+                row_card().show(ui, |ui| {
+                    ui.set_min_width(card_inner_w);
+                    ui.set_max_width(card_inner_w);
+                    ui.horizontal(|ui| {
+                        let icon_size = Vec2::splat(52.0);
+                        let tex_opt = hit
+                            .icon_url
+                            .as_ref()
+                            .and_then(|u| app.icon_textures.get(u));
+                        if let Some(tex) = tex_opt {
+                            ui.add(
+                                egui::Image::new(tex)
+                                    .fit_to_exact_size(icon_size)
+                                    .rounding(Rounding::same(8.0)),
+                            );
+                        } else {
+                            let (rect, _) =
+                                ui.allocate_exact_size(icon_size, egui::Sense::hover());
+                            draw_cube_icon(ui.painter(), rect, Palette::TEXT_MUTED);
+                        }
 
-                    ui.allocate_ui_with_layout(
-                        Vec2::new(info_w, 60.0),
-                        egui::Layout::top_down(egui::Align::LEFT),
-                        |ui| {
-                            ui.set_min_size(Vec2::new(info_w, 60.0));
-                            ui.set_max_width(info_w);
-                            ui.spacing_mut().item_spacing.y = 3.0;
-                            ui.horizontal(|ui| {
-                                ui.add(
-                                    egui::Label::new(
-                                        egui::RichText::new(&hit.title)
-                                            .size(14.5)
-                                            .strong()
-                                            .color(Palette::TEXT_PRIMARY),
-                                    )
-                                    .truncate(),
-                                );
-                                if !hit.author.is_empty() {
+                        ui.add_space(6.0);
+
+                        ui.allocate_ui_with_layout(
+                            Vec2::new(info_w, 60.0),
+                            egui::Layout::top_down(egui::Align::LEFT),
+                            |ui| {
+                                ui.set_min_size(Vec2::new(info_w, 60.0));
+                                ui.set_max_width(info_w);
+                                ui.spacing_mut().item_spacing.y = 3.0;
+                                ui.horizontal(|ui| {
                                     ui.add(
                                         egui::Label::new(
-                                            egui::RichText::new(format!("by {}", hit.author))
-                                                .size(11.5)
-                                                .color(Palette::TEXT_MUTED),
+                                            egui::RichText::new(&hit.title)
+                                                .size(14.5)
+                                                .strong()
+                                                .color(Palette::TEXT_PRIMARY),
                                         )
                                         .truncate(),
                                     );
-                                }
-                            });
-
-                            ui.add(
-                                egui::Label::new(
-                                    egui::RichText::new(&hit.description)
-                                        .size(12.0)
-                                        .color(Palette::TEXT_SECONDARY),
-                                )
-                                .truncate(),
-                            );
-
-                            ui.horizontal(|ui| {
-                                ui.spacing_mut().item_spacing.x = 5.0;
-                                for cat in hit.categories.iter().take(4) {
-                                    let col = LoaderType::from_modrinth_slug(cat)
-                                        .map(loader_color)
-                                        .unwrap_or(Palette::TEXT_SECONDARY);
-                                    tag_badge(ui, cat, col);
-                                }
-                            });
-                        },
-                    );
-
-                    ui.allocate_ui_with_layout(
-                        Vec2::new(right_w, 60.0),
-                        egui::Layout::top_down(egui::Align::RIGHT),
-                        |ui| {
-                            ui.set_min_size(Vec2::new(right_w, 60.0));
-                            ui.set_max_width(right_w);
-                            ui.spacing_mut().item_spacing.y = 5.0;
-                            let installing_this =
-                                app.installing_modrinth_ids.contains(&hit.project_id);
-                            let install_label = if installing_this {
-                                "Installing..."
-                            } else if app.modrinth_type == ModrinthProjectType::Modpack {
-                                "Install Pack"
-                            } else {
-                                "Install"
-                            };
-                            let btn = egui::Button::new(
-                                egui::RichText::new(install_label)
-                                    .size(12.5)
-                                    .strong()
-                                    .color(Color32::WHITE),
-                            )
-                            .fill(Palette::GREEN)
-                            .stroke(Stroke::new(1.0_f32, Palette::GREEN_BRIGHT))
-                            .rounding(Rounding::same(7.0))
-                            .min_size(Vec2::new(124.0, 28.0));
-                            if ui.add_enabled(!installing_this, btn).clicked() {
-                                install_hit = Some(hit.clone());
-                            }
-
-                            ui.with_layout(
-                                egui::Layout::right_to_left(egui::Align::Center),
-                                |ui| {
-                                    ui.spacing_mut().item_spacing.x = 6.0;
-                                    if ui.small_button("Versions").clicked() {
-                                        inspect_hit = Some(hit.clone());
+                                    if !hit.author.is_empty() {
+                                        ui.add(
+                                            egui::Label::new(
+                                                egui::RichText::new(format!("by {}", hit.author))
+                                                    .size(11.5)
+                                                    .color(Palette::TEXT_MUTED),
+                                            )
+                                            .truncate(),
+                                        );
                                     }
-                                    ui.label(
-                                        egui::RichText::new(format_downloads(hit.downloads))
-                                            .size(11.0)
-                                            .color(Palette::TEXT_MUTED),
-                                    );
-                                    draw_download_icon(ui, 12.0, Palette::TEXT_MUTED);
-                                },
-                            );
-                        },
-                    );
-                });
-            });
-            ui.add_space(6.0);
-        }
+                                });
 
-        if (app.modrinth_hits.len() as u32) < app.modrinth_total_hits {
-            ui.add_space(4.0);
-            ui.vertical_centered(|ui| {
-                if ui.button("Load More").clicked() {
-                    load_more = true;
-                }
-            });
-            ui.add_space(10.0);
-        }
-    });
+                                ui.add(
+                                    egui::Label::new(
+                                        egui::RichText::new(&hit.description)
+                                            .size(12.0)
+                                            .color(Palette::TEXT_SECONDARY),
+                                    )
+                                    .truncate(),
+                                );
+
+                                ui.horizontal(|ui| {
+                                    ui.spacing_mut().item_spacing.x = 5.0;
+                                    for cat in hit.categories.iter().take(4) {
+                                        let col = LoaderType::from_modrinth_slug(cat)
+                                            .map(loader_color)
+                                            .unwrap_or(Palette::TEXT_SECONDARY);
+                                        tag_badge(ui, cat, col);
+                                    }
+                                });
+                            },
+                        );
+
+                        ui.allocate_ui_with_layout(
+                            Vec2::new(right_w, 60.0),
+                            egui::Layout::top_down(egui::Align::RIGHT),
+                            |ui| {
+                                ui.set_min_size(Vec2::new(right_w, 60.0));
+                                ui.set_max_width(right_w);
+                                ui.spacing_mut().item_spacing.y = 5.0;
+                                let installing_this =
+                                    app.installing_modrinth_ids.contains(&hit.project_id);
+                                let install_label = if installing_this {
+                                    "Installing..."
+                                } else if app.modrinth_type == ModrinthProjectType::Modpack {
+                                    "Install Pack"
+                                } else {
+                                    "Install"
+                                };
+                                let btn = egui::Button::new(
+                                    egui::RichText::new(install_label)
+                                        .size(12.5)
+                                        .strong()
+                                        .color(Color32::WHITE),
+                                )
+                                .fill(Palette::GREEN)
+                                .stroke(Stroke::new(1.0_f32, Palette::GREEN_BRIGHT))
+                                .rounding(Rounding::same(7.0))
+                                .min_size(Vec2::new(124.0, 28.0));
+                                if ui.add_enabled(!installing_this, btn).clicked() {
+                                    install_hit = Some(hit.clone());
+                                }
+
+                                ui.with_layout(
+                                    egui::Layout::right_to_left(egui::Align::Center),
+                                    |ui| {
+                                        ui.spacing_mut().item_spacing.x = 6.0;
+                                        if ui.small_button("Versions").clicked() {
+                                            inspect_hit = Some(hit.clone());
+                                        }
+                                        ui.label(
+                                            egui::RichText::new(format_downloads(hit.downloads))
+                                                .size(11.0)
+                                                .color(Palette::TEXT_MUTED),
+                                        );
+                                        draw_download_icon(ui, 12.0, Palette::TEXT_MUTED);
+                                    },
+                                );
+                            },
+                        );
+                    });
+                });
+            }
+        });
+
+    for url in icons_to_request {
+        app.ensure_icon_requested(&url);
+    }
+
+    if has_more {
+        ui.add_space(4.0);
+        ui.vertical_centered(|ui| {
+            if ui.button("Load More").clicked() {
+                load_more = true;
+            }
+        });
+    }
 
     if let Some(hit) = install_hit {
         app.quick_install_hit(hit);

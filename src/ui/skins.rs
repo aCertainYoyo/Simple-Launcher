@@ -372,18 +372,19 @@ fn render_skin_selector(app: &mut SimpleLauncherApp, ui: &mut egui::Ui) {
                     .default_open(true)
                     .show(ui, |ui| {
                         ui.add_space(6.0);
-                        let filtered_hist: Vec<SkinHistoryEntry> = app
+                        let filtered_hist_indices: Vec<usize> = app
                             .skin_history
                             .iter()
-                            .filter(|e| {
+                            .enumerate()
+                            .filter(|(_, e)| {
                                 q.is_empty()
                                     || e.name.to_ascii_lowercase().contains(&q)
                                     || e.source.to_ascii_lowercase().contains(&q)
                             })
-                            .cloned()
+                            .map(|(i, _)| i)
                             .collect();
 
-                        if filtered_hist.is_empty() {
+                        if filtered_hist_indices.is_empty() {
                             row_card().show(ui, |ui| {
                                 ui.set_width(ui.available_width());
                                 ui.label(
@@ -396,13 +397,14 @@ fn render_skin_selector(app: &mut SimpleLauncherApp, ui: &mut egui::Ui) {
                             });
                         } else {
                             let active_sha = app.active_skin_sha256.clone();
-                            for chunk in filtered_hist.chunks(cols) {
+                            for chunk in filtered_hist_indices.chunks(cols) {
                                 ui.horizontal(|ui| {
                                     ui.spacing_mut().item_spacing.x = 10.0;
-                                    for entry in chunk {
+                                    for &h_idx in chunk {
+                                        let tex = app.ensure_history_skin_texture(ui.ctx(), h_idx);
+                                        let entry = &app.skin_history[h_idx];
                                         let is_active =
                                             active_sha.as_deref() == Some(entry.sha256.as_str());
-                                        let tex = app.ensure_history_skin_texture(ui.ctx(), entry);
                                         let (clicked, equip_clicked, del_clicked) =
                                             draw_skin_selector_card(
                                                 ui,
@@ -471,27 +473,29 @@ fn render_skin_selector(app: &mut SimpleLauncherApp, ui: &mut egui::Ui) {
                                 });
                             });
                         } else {
-                            let defaults: Vec<OfficialDefaultSkin> = app
+                            let default_indices: Vec<usize> = app
                                 .official_default_skins
                                 .iter()
-                                .filter(|ds| {
+                                .enumerate()
+                                .filter(|(_, ds)| {
                                     q.is_empty() || ds.name.to_ascii_lowercase().contains(&q)
                                 })
-                                .cloned()
+                                .map(|(i, _)| i)
                                 .collect();
 
-                            for chunk in defaults.chunks(cols) {
+                            for chunk in default_indices.chunks(cols) {
                                 ui.horizontal(|ui| {
                                     ui.spacing_mut().item_spacing.x = 10.0;
-                                    for ds in chunk {
-                                        let tex = app.ensure_default_skin_texture(ui.ctx(), ds);
+                                    for &d_idx in chunk {
+                                        let tex = app.ensure_default_skin_texture(ui.ctx(), d_idx);
+                                        let ds = &app.official_default_skins[d_idx];
                                         let is_selected = app.skin_editor_name == ds.name
                                             && app.active_skin_sha256.is_none();
                                         let (clicked, _, _) = draw_skin_selector_card(
                                             ui,
                                             card_w,
                                             &ds.name,
-                                            Some(&tex),
+                                            tex.as_ref(),
                                             is_selected,
                                             false,
                                             false,
