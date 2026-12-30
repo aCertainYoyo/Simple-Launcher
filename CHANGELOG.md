@@ -1,5 +1,10 @@
 # Changelog
 
+## v1.2.10
+
+### What's New
+- **Full-Card Clickable Instance Cards**: Removed the separate **Open** button from Home instance cards — clicking anywhere on a card (with subtle hover highlight) now opens the instance directly, while the **Play** / **Stop** and `⋮` menu buttons work independently.
+
 ## v1.2.9
 
 ### What's New

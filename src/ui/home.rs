@@ -171,7 +171,7 @@ pub fn render_home(app: &mut SimpleLauncherApp, ui: &mut egui::Ui) {
                         let is_busy = app.progress.active;
                         let mod_count = app.storage.count_instance_mods(&inst.id);
 
-                        egui::Frame::none()
+                        let mut card_frame = egui::Frame::none()
                             .fill(Palette::BG_SURFACE)
                             .stroke(Stroke::new(
                                 1.0_f32,
@@ -183,162 +183,145 @@ pub fn render_home(app: &mut SimpleLauncherApp, ui: &mut egui::Ui) {
                             ))
                             .rounding(Rounding::same(10.0))
                             .inner_margin(Margin::same(12.0))
-                            .show(ui, |ui| {
-                                ui.vertical(|ui| {
-                                    ui.set_width(card_w - 24.0);
+                            .begin(ui);
 
-                                    // Clickable top area opens Modrinth-style Instance View
-                                    let header_resp = ui
-                                        .horizontal(|ui| {
-                                            let icon_size = Vec2::splat(44.0);
-                                            if let Some(tex) =
-                                                app.ensure_instance_icon(ui.ctx(), inst)
-                                            {
-                                                ui.add(
-                                                    egui::Image::new(&tex)
-                                                        .fit_to_exact_size(icon_size)
-                                                        .rounding(Rounding::same(8.0)),
-                                                );
-                                            } else {
-                                                let (icon_rect, _) = ui.allocate_exact_size(
-                                                    icon_size,
-                                                    egui::Sense::hover(),
-                                                );
-                                                let bg = Color32::from_rgba_unmultiplied(
-                                                    accent.r(),
-                                                    accent.g(),
-                                                    accent.b(),
-                                                    32,
-                                                );
-                                                ui.painter().rect_filled(
-                                                    icon_rect,
-                                                    Rounding::same(8.0),
-                                                    bg,
-                                                );
-                                                ui.painter().rect_stroke(
-                                                    icon_rect,
-                                                    Rounding::same(8.0),
-                                                    Stroke::new(1.0_f32, accent),
-                                                );
-                                                let letter = inst
-                                                    .name
-                                                    .chars()
-                                                    .next()
-                                                    .unwrap_or('M')
-                                                    .to_uppercase()
-                                                    .to_string();
-                                                ui.painter().text(
-                                                    icon_rect.center(),
-                                                    egui::Align2::CENTER_CENTER,
-                                                    letter,
-                                                    egui::FontId::proportional(19.0),
-                                                    accent,
-                                                );
-                                            }
+                        let mut play_rect = egui::Rect::NOTHING;
+                        let mut dots_rect = egui::Rect::NOTHING;
+                        let mut child_btn_clicked = false;
 
-                                            ui.vertical(|ui| {
-                                                ui.spacing_mut().item_spacing.y = 3.0;
-                                                ui.add(
-                                                    egui::Label::new(
-                                                        egui::RichText::new(&inst.name)
-                                                            .size(14.5)
-                                                            .strong()
-                                                            .color(Palette::TEXT_PRIMARY),
-                                                    )
-                                                    .truncate(),
-                                                );
-                                                ui.horizontal(|ui| {
-                                                    ui.spacing_mut().item_spacing.x = 5.0;
-                                                    tag_badge(
-                                                        ui,
-                                                        inst.loader.display_name(),
-                                                        loader_color(inst.loader),
-                                                    );
-                                                    ui.label(
-                                                        egui::RichText::new(&inst.mc_version)
-                                                            .size(12.0)
-                                                            .color(Palette::TEXT_SECONDARY),
-                                                    );
-                                                });
-                                            });
-                                        })
-                                        .response
-                                        .interact(egui::Sense::click());
+                        {
+                            let ui = &mut card_frame.content_ui;
+                            ui.style_mut().interaction.selectable_labels = false;
+                            ui.vertical(|ui| {
+                                ui.set_width(card_w - 24.0);
 
-                                    if header_resp.hovered() {
-                                        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-                                    }
-                                    if header_resp.clicked() {
-                                        open_detail_id = Some(inst.id.clone());
+                                // Top header: icon + instance name + loader/version
+                                ui.horizontal(|ui| {
+                                    let icon_size = Vec2::splat(44.0);
+                                    if let Some(tex) = app.ensure_instance_icon(ui.ctx(), inst) {
+                                        ui.add(
+                                            egui::Image::new(&tex)
+                                                .fit_to_exact_size(icon_size)
+                                                .rounding(Rounding::same(8.0)),
+                                        );
+                                    } else {
+                                        let (icon_rect, _) = ui
+                                            .allocate_exact_size(icon_size, egui::Sense::hover());
+                                        let bg = Color32::from_rgba_unmultiplied(
+                                            accent.r(),
+                                            accent.g(),
+                                            accent.b(),
+                                            32,
+                                        );
+                                        ui.painter().rect_filled(
+                                            icon_rect,
+                                            Rounding::same(8.0),
+                                            bg,
+                                        );
+                                        ui.painter().rect_stroke(
+                                            icon_rect,
+                                            Rounding::same(8.0),
+                                            Stroke::new(1.0_f32, accent),
+                                        );
+                                        let letter = inst
+                                            .name
+                                            .chars()
+                                            .next()
+                                            .unwrap_or('M')
+                                            .to_uppercase()
+                                            .to_string();
+                                        ui.painter().text(
+                                            icon_rect.center(),
+                                            egui::Align2::CENTER_CENTER,
+                                            letter,
+                                            egui::FontId::proportional(19.0),
+                                            accent,
+                                        );
                                     }
 
-                                    ui.add_space(6.0);
-                                    let meta_resp = ui
-                                        .label(
-                                            egui::RichText::new(format!(
-                                                "{} mod{}  ·  {}",
-                                                mod_count,
-                                                if mod_count == 1 { "" } else { "s" },
-                                                inst.format_play_time()
-                                            ))
-                                            .size(11.5)
-                                            .color(Palette::TEXT_MUTED),
-                                        )
-                                        .interact(egui::Sense::click());
-                                    if meta_resp.clicked() {
-                                        open_detail_id = Some(inst.id.clone());
-                                    }
-
-                                    ui.add_space(10.0);
-
-                                    // Bottom action row: Play + Open + vector Three-dots menu
-                                    ui.horizontal(|ui| {
-                                        if is_running {
-                                            if ui
-                                                .add(
-                                                    egui::Button::new(
-                                                        egui::RichText::new("Stop")
-                                                            .strong()
-                                                            .color(Palette::DANGER),
-                                                    )
-                                                    .fill(Palette::DANGER_BG)
-                                                    .stroke(Stroke::new(1.0_f32, Palette::DANGER))
-                                                    .min_size(Vec2::new(72.0, 28.0)),
-                                                )
-                                                .clicked()
-                                            {
-                                                stop_clicked = true;
-                                            }
-                                        } else {
-                                            let play_btn = egui::Button::new(
-                                                egui::RichText::new("Play")
+                                    ui.vertical(|ui| {
+                                        ui.spacing_mut().item_spacing.y = 3.0;
+                                        ui.add(
+                                            egui::Label::new(
+                                                egui::RichText::new(&inst.name)
+                                                    .size(14.5)
                                                     .strong()
-                                                    .color(Color32::WHITE),
+                                                    .color(Palette::TEXT_PRIMARY),
                                             )
-                                            .fill(Palette::GREEN)
-                                            .stroke(Stroke::new(1.0_f32, Palette::GREEN_BRIGHT))
-                                            .min_size(Vec2::new(72.0, 28.0));
-                                            if ui
-                                                .add_enabled(
-                                                    !is_busy && app.running_instance_id.is_none(),
-                                                    play_btn,
-                                                )
-                                                .clicked()
-                                            {
-                                                launch_id = Some(inst.id.clone());
-                                            }
-                                        }
+                                            .truncate(),
+                                        );
+                                        ui.horizontal(|ui| {
+                                            ui.spacing_mut().item_spacing.x = 5.0;
+                                            tag_badge(
+                                                ui,
+                                                inst.loader.display_name(),
+                                                loader_color(inst.loader),
+                                            );
+                                            ui.label(
+                                                egui::RichText::new(&inst.mc_version)
+                                                    .size(12.0)
+                                                    .color(Palette::TEXT_SECONDARY),
+                                            );
+                                        });
+                                    });
+                                });
 
-                                        if ui
-                                            .add_sized([58.0, 28.0], egui::Button::new("Open"))
-                                            .clicked()
-                                        {
-                                            open_detail_id = Some(inst.id.clone());
-                                        }
+                                ui.add_space(6.0);
+                                ui.label(
+                                    egui::RichText::new(format!(
+                                        "{} mod{}  ·  {}",
+                                        mod_count,
+                                        if mod_count == 1 { "" } else { "s" },
+                                        inst.format_play_time()
+                                    ))
+                                    .size(11.5)
+                                    .color(Palette::TEXT_MUTED),
+                                );
 
-                                        ui.with_layout(
-                                            egui::Layout::right_to_left(egui::Align::Center),
-                                            |ui| {
+                                ui.add_space(10.0);
+
+                                // Bottom action row: Play/Stop + vector Three-dots menu (rest of card opens instance)
+                                ui.horizontal(|ui| {
+                                    if is_running {
+                                        let resp = ui.add(
+                                            egui::Button::new(
+                                                egui::RichText::new("Stop")
+                                                    .strong()
+                                                    .color(Palette::DANGER),
+                                            )
+                                            .fill(Palette::DANGER_BG)
+                                            .stroke(Stroke::new(1.0_f32, Palette::DANGER))
+                                            .min_size(Vec2::new(76.0, 28.0)),
+                                        );
+                                        play_rect = resp.rect;
+                                        if resp.clicked() {
+                                            stop_clicked = true;
+                                            child_btn_clicked = true;
+                                        }
+                                    } else {
+                                        let play_btn = egui::Button::new(
+                                            egui::RichText::new("Play")
+                                                .strong()
+                                                .color(Color32::WHITE),
+                                        )
+                                        .fill(Palette::GREEN)
+                                        .stroke(Stroke::new(1.0_f32, Palette::GREEN_BRIGHT))
+                                        .min_size(Vec2::new(76.0, 28.0));
+                                        let resp = ui.add_enabled(
+                                            !is_busy && app.running_instance_id.is_none(),
+                                            play_btn,
+                                        );
+                                        play_rect = resp.rect;
+                                        if resp.clicked() {
+                                            launch_id = Some(inst.id.clone());
+                                            child_btn_clicked = true;
+                                        }
+                                    }
+
+                                    ui.with_layout(
+                                        egui::Layout::right_to_left(egui::Align::Center),
+                                        |ui| {
+                                            let dots_inner = ui.horizontal(|ui| {
                                                 three_dots_menu_button(
                                                     ui,
                                                     ("home_inst_menu", &inst.id),
@@ -383,11 +366,41 @@ pub fn render_home(app: &mut SimpleLauncherApp, ui: &mut egui::Ui) {
                                                         }
                                                     },
                                                 );
-                                            },
-                                        );
-                                    });
+                                            });
+                                            dots_rect = dots_inner.response.rect;
+                                        },
+                                    );
                                 });
                             });
+                        }
+
+                        let card_resp = card_frame.allocate_space(ui);
+                        let card_rect = card_resp.rect;
+                        let pointer_pos = ui.input(|i| i.pointer.hover_pos());
+                        let over_child_btn = pointer_pos
+                            .map(|p| play_rect.contains(p) || dots_rect.contains(p))
+                            .unwrap_or(false);
+                        let popup_open = ui.memory(|m| m.any_popup_open());
+                        let card_hovered =
+                            !popup_open && !over_child_btn && ui.rect_contains_pointer(card_rect);
+
+                        if card_hovered {
+                            card_frame.frame.fill = Color32::from_rgb(33, 37, 46);
+                            card_frame.frame.stroke = Stroke::new(
+                                1.0_f32,
+                                if is_running {
+                                    Palette::GREEN_BRIGHT
+                                } else {
+                                    Palette::BORDER_HOVER
+                                },
+                            );
+                            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                            if !child_btn_clicked && ui.input(|i| i.pointer.primary_clicked()) {
+                                open_detail_id = Some(inst.id.clone());
+                            }
+                        }
+
+                        card_frame.paint(ui);
                     }
                 });
                 ui.add_space(10.0);
