@@ -6,8 +6,8 @@ use crate::models::{
     AccountKind, CustomCapeEntry, LoaderType, MinecraftCape, SkinHistoryEntry, SkinVariant,
 };
 use crate::ui::theme::{
-    close_icon_button, danger_button, draw_checkmark, draw_circle_slash, green_button, page_title,
-    panel_card, row_card, tag_badge, Palette,
+    back_label_button, close_icon_button, danger_button, draw_checkmark, draw_circle_slash,
+    draw_rotate_arrows, green_button, page_title, panel_card, row_card, tag_badge, Palette,
 };
 use eframe::egui::{self, Color32, Margin, Pos2, Rect, Rounding, Stroke, Vec2};
 
@@ -203,9 +203,10 @@ fn render_skin_selector(app: &mut SimpleLauncherApp, ui: &mut egui::Ui) {
 
                 ui.add_space(2.0);
                 ui.horizontal(|ui| {
-                    ui.add_space(42.0);
+                    ui.add_space(38.0);
+                    draw_rotate_arrows(ui, 12.0, Palette::TEXT_MUTED);
                     ui.label(
-                        egui::RichText::new("↔  Drag to rotate")
+                        egui::RichText::new("Drag to rotate")
                             .size(11.5)
                             .color(Palette::TEXT_MUTED),
                     );
@@ -647,7 +648,7 @@ fn render_skin_editor(app: &mut SimpleLauncherApp, ui: &mut egui::Ui) {
 
     // Header row with back to Skin selector
     ui.horizontal(|ui| {
-        if ui.button("← Skin selector").clicked() {
+        if back_label_button(ui, "Skin selector").clicked() {
             app.skin_tab = SkinTab::Selector;
         }
         ui.add_space(6.0);
@@ -1504,7 +1505,7 @@ fn render_skin_stealer(app: &mut SimpleLauncherApp, ui: &mut egui::Ui) {
         .unwrap_or(false);
 
     ui.horizontal(|ui| {
-        if ui.button("← Skin selector").clicked() {
+        if back_label_button(ui, "Skin selector").clicked() {
             app.skin_tab = SkinTab::Selector;
         }
         ui.add_space(6.0);

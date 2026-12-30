@@ -354,6 +354,7 @@ pub fn draw_circle_slash(painter: &egui::Painter, center: egui::Pos2, radius: f3
 }
 
 /// Crisp vector-drawn close / delete `X` icon button.
+#[allow(dead_code)]
 pub fn close_icon_button(ui: &mut egui::Ui, size: f32, color: Color32) -> egui::Response {
     let (rect, resp) = ui.allocate_exact_size(Vec2::splat(size), egui::Sense::click());
     if resp.hovered() {
@@ -367,4 +368,228 @@ pub fn close_icon_button(ui: &mut egui::Ui, size: f32, color: Color32) -> egui::
     ui.painter().line_segment([egui::pos2(c.x - d, c.y - d), egui::pos2(c.x + d, c.y + d)], s);
     ui.painter().line_segment([egui::pos2(c.x + d, c.y - d), egui::pos2(c.x - d, c.y + d)], s);
     resp
+}
+
+/// Crisp vector-drawn circular back-arrow button (never relies on missing `←` font glyph).
+pub fn back_arrow_button(ui: &mut egui::Ui, size: f32) -> egui::Response {
+    let (rect, resp) = ui.allocate_exact_size(Vec2::splat(size), egui::Sense::click());
+    let bg = if resp.hovered() {
+        Color32::from_rgb(46, 51, 63)
+    } else {
+        Palette::BG_ELEVATED
+    };
+    let border = if resp.hovered() {
+        Palette::BORDER_HOVER
+    } else {
+        Palette::BORDER
+    };
+    let fg = if resp.hovered() {
+        Color32::WHITE
+    } else {
+        Palette::TEXT_PRIMARY
+    };
+    ui.painter()
+        .rect_filled(rect, Rounding::same(size * 0.5), bg);
+    ui.painter()
+        .rect_stroke(rect, Rounding::same(size * 0.5), Stroke::new(1.0_f32, border));
+
+    let c = rect.center();
+    let half = size * 0.20;
+    let tip = egui::pos2(c.x - half, c.y);
+    let tail = egui::pos2(c.x + half, c.y);
+    let s = Stroke::new(1.7_f32, fg);
+    ui.painter().line_segment([tip, tail], s);
+    ui.painter()
+        .line_segment([tip, egui::pos2(tip.x + half * 0.72, tip.y - half * 0.72)], s);
+    ui.painter()
+        .line_segment([tip, egui::pos2(tip.x + half * 0.72, tip.y + half * 0.72)], s);
+
+    if resp.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    resp
+}
+
+/// Clean button with a crisp vector back arrow and text label (replaces `"← ..."` buttons).
+pub fn back_label_button(ui: &mut egui::Ui, label: &str) -> egui::Response {
+    let font_id = egui::FontId::proportional(13.0);
+    let galley = ui
+        .painter()
+        .layout_no_wrap(label.to_string(), font_id, Palette::TEXT_PRIMARY);
+    let desired = Vec2::new(galley.size().x + 36.0, 28.0);
+    let (rect, resp) = ui.allocate_exact_size(desired, egui::Sense::click());
+    let bg = if resp.hovered() {
+        Color32::from_rgb(46, 51, 63)
+    } else {
+        Palette::BG_ELEVATED
+    };
+    let border = if resp.hovered() {
+        Palette::BORDER_HOVER
+    } else {
+        Palette::BORDER
+    };
+    let fg = if resp.hovered() {
+        Color32::WHITE
+    } else {
+        Palette::TEXT_PRIMARY
+    };
+    ui.painter().rect_filled(rect, Rounding::same(6.0), bg);
+    ui.painter()
+        .rect_stroke(rect, Rounding::same(6.0), Stroke::new(1.0_f32, border));
+
+    let ac = egui::pos2(rect.left() + 15.0, rect.center().y);
+    let tip = egui::pos2(ac.x - 4.5, ac.y);
+    let tail = egui::pos2(ac.x + 4.5, ac.y);
+    let s = Stroke::new(1.5_f32, fg);
+    ui.painter().line_segment([tip, tail], s);
+    ui.painter()
+        .line_segment([tip, egui::pos2(tip.x + 3.4, tip.y - 3.4)], s);
+    ui.painter()
+        .line_segment([tip, egui::pos2(tip.x + 3.4, tip.y + 3.4)], s);
+
+    ui.painter().text(
+        egui::pos2(rect.left() + 26.0, rect.center().y),
+        egui::Align2::LEFT_CENTER,
+        label,
+        egui::FontId::proportional(13.0),
+        fg,
+    );
+
+    if resp.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    resp
+}
+
+/// Crisp vector-drawn Modrinth-style trash bin icon button (for deleting mods/packs).
+pub fn trash_icon_button(ui: &mut egui::Ui, size: f32, color: Color32) -> egui::Response {
+    let (rect, resp) = ui.allocate_exact_size(Vec2::splat(size), egui::Sense::click());
+    if resp.hovered() {
+        ui.painter()
+            .rect_filled(rect, Rounding::same(6.0), Palette::DANGER_BG);
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    let fg = if resp.hovered() {
+        Palette::DANGER
+    } else {
+        color
+    };
+    let c = rect.center();
+    let s = Stroke::new(1.35_f32, fg);
+    let w = size * 0.24;
+    let top_y = c.y - size * 0.16;
+    let bot_y = c.y + size * 0.24;
+
+    // Lid line + small top handle
+    ui.painter()
+        .line_segment([egui::pos2(c.x - w - 1.5, top_y), egui::pos2(c.x + w + 1.5, top_y)], s);
+    ui.painter().line_segment(
+        [egui::pos2(c.x - w * 0.45, top_y - 2.3), egui::pos2(c.x + w * 0.45, top_y - 2.3)],
+        s,
+    );
+    ui.painter().line_segment(
+        [egui::pos2(c.x - w * 0.45, top_y - 2.3), egui::pos2(c.x - w * 0.45, top_y)],
+        s,
+    );
+    ui.painter().line_segment(
+        [egui::pos2(c.x + w * 0.45, top_y - 2.3), egui::pos2(c.x + w * 0.45, top_y)],
+        s,
+    );
+
+    // Bin body (left, bottom, right)
+    let bl = egui::pos2(c.x - w * 0.82, bot_y);
+    let br = egui::pos2(c.x + w * 0.82, bot_y);
+    let tl = egui::pos2(c.x - w, top_y);
+    let tr = egui::pos2(c.x + w, top_y);
+    ui.painter().line_segment([tl, bl], s);
+    ui.painter().line_segment([bl, br], s);
+    ui.painter().line_segment([br, tr], s);
+
+    // Two subtle vertical ribs inside the bin
+    let rib_s = Stroke::new(1.1_f32, fg);
+    ui.painter().line_segment(
+        [egui::pos2(c.x - w * 0.32, top_y + 2.5), egui::pos2(c.x - w * 0.28, bot_y - 2.2)],
+        rib_s,
+    );
+    ui.painter().line_segment(
+        [egui::pos2(c.x + w * 0.32, top_y + 2.5), egui::pos2(c.x + w * 0.28, bot_y - 2.2)],
+        rib_s,
+    );
+    resp
+}
+
+/// Crisp vector-drawn download arrow + tray icon (replaces missing `↓` font glyph).
+pub fn draw_download_icon(ui: &mut egui::Ui, size: f32, color: Color32) {
+    let (rect, _) = ui.allocate_exact_size(Vec2::splat(size), egui::Sense::hover());
+    let c = rect.center();
+    let s = Stroke::new(1.3_f32, color);
+    let h = size * 0.34;
+    let tip = egui::pos2(c.x, c.y + h * 0.55);
+    // Vertical shaft
+    ui.painter()
+        .line_segment([egui::pos2(c.x, c.y - h), tip], s);
+    // Arrow head
+    ui.painter()
+        .line_segment([tip, egui::pos2(c.x - h * 0.65, tip.y - h * 0.62)], s);
+    ui.painter()
+        .line_segment([tip, egui::pos2(c.x + h * 0.65, tip.y - h * 0.62)], s);
+    // Bottom tray bar
+    let tray_y = c.y + h;
+    ui.painter().line_segment(
+        [egui::pos2(c.x - h * 0.85, tray_y), egui::pos2(c.x + h * 0.85, tray_y)],
+        s,
+    );
+}
+
+/// Crisp vector-drawn horizontal double arrow (`↔`) for 3D drag-to-rotate hint.
+pub fn draw_rotate_arrows(ui: &mut egui::Ui, size: f32, color: Color32) {
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(size * 1.25, size), egui::Sense::hover());
+    let c = rect.center();
+    let s = Stroke::new(1.3_f32, color);
+    let half = size * 0.44;
+    let left = egui::pos2(c.x - half, c.y);
+    let right = egui::pos2(c.x + half, c.y);
+    ui.painter().line_segment([left, right], s);
+    ui.painter()
+        .line_segment([left, egui::pos2(left.x + 2.8, left.y - 2.6)], s);
+    ui.painter()
+        .line_segment([left, egui::pos2(left.x + 2.8, left.y + 2.6)], s);
+    ui.painter()
+        .line_segment([right, egui::pos2(right.x - 2.8, right.y - 2.6)], s);
+    ui.painter()
+        .line_segment([right, egui::pos2(right.x - 2.8, right.y + 2.6)], s);
+}
+
+/// Clean Modrinth-style neutral 3D cube placeholder icon for local mods/packs without an embedded icon.
+pub fn draw_cube_icon(painter: &egui::Painter, rect: egui::Rect, color: Color32) {
+    painter.rect_filled(rect, Rounding::same(7.0), Palette::BG_ELEVATED);
+    painter.rect_stroke(
+        rect,
+        Rounding::same(7.0),
+        Stroke::new(1.0_f32, Palette::BORDER),
+    );
+    let c = rect.center();
+    let r = rect.width() * 0.27;
+    let dx = r * 0.866;
+    let dy = r * 0.5;
+
+    let top = egui::pos2(c.x, c.y - r);
+    let tr = egui::pos2(c.x + dx, c.y - dy);
+    let br = egui::pos2(c.x + dx, c.y + dy);
+    let bot = egui::pos2(c.x, c.y + r);
+    let bl = egui::pos2(c.x - dx, c.y + dy);
+    let tl = egui::pos2(c.x - dx, c.y - dy);
+
+    let s = Stroke::new(1.3_f32, color);
+    // Outer hexagon
+    painter.line_segment([top, tr], s);
+    painter.line_segment([tr, br], s);
+    painter.line_segment([br, bot], s);
+    painter.line_segment([bot, bl], s);
+    painter.line_segment([bl, tl], s);
+    painter.line_segment([tl, top], s);
+    // Inner Y spokes
+    painter.line_segment([c, tl], s);
+    painter.line_segment([c, tr], s);
+    painter.line_segment([c, bot], s);
 }

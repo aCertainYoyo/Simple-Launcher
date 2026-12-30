@@ -544,6 +544,83 @@ fn sanitize_relative_path(p: &str) -> Result<std::path::PathBuf> {
     Ok(clean)
 }
 
+#[derive(Debug, Deserialize)]
+struct ModrinthProjectIconItem {
+    id: String,
+    #[serde(default)]
+    icon_url: Option<String>,
+}
+
+/// Batch-looks up Modrinth project icon URLs for local mod/pack files by their SHA-1 hashes.
+/// Returns a map of `sha1_hex -> icon_url`.
+pub async fn lookup_icons_by_sha1(
+    client: &Client,
+    hashes: &[String],
+) -> Result<HashMap<String, String>> {
+    if hashes.is_empty() {
+        return Ok(HashMap::new());
+    }
+
+    let body = serde_json::json!({
+        "hashes": hashes,
+        "algorithm": "sha1",
+    });
+
+    let versions_by_hash: HashMap<String, ModrinthVersion> = client
+        .post(format!("{}/version_files", MODRINTH_API_BASE))
+        .json(&body)
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
+
+    if versions_by_hash.is_empty() {
+        return Ok(HashMap::new());
+    }
+
+    let unique_pids: Vec<String> = versions_by_hash
+        .values()
+        .map(|v| v.project_id.clone())
+        .collect::<HashSet<_>>()
+        .into_iter()
+        .collect();
+
+    let ids_json = serde_json::to_string(&unique_pids)?;
+    let url = format!(
+        "{}/projects?ids={}",
+        MODRINTH_API_BASE,
+        urlencoding::encode(&ids_json)
+    );
+    let projects: Vec<ModrinthProjectIconItem> = client
+        .get(&url)
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
+
+    let pid_to_icon: HashMap<String, String> = projects
+        .into_iter()
+        .filter_map(|p| {
+            let u = p.icon_url?.trim().to_string();
+            if u.is_empty() {
+                None
+            } else {
+                Some((p.id, u))
+            }
+        })
+        .collect();
+
+    let mut out = HashMap::new();
+    for (hash, ver) in versions_by_hash {
+        if let Some(icon_url) = pid_to_icon.get(&ver.project_id) {
+            out.insert(hash, icon_url.clone());
+        }
+    }
+    Ok(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

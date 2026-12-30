@@ -7,8 +7,9 @@ use crate::models::{
 use crate::storage::Storage;
 use crate::ui::modrinth::render_versions_modal;
 use crate::ui::theme::{
-    close_icon_button, gear_icon_button, green_button, loader_color, panel_card, pill_toggle,
-    row_card, tag_badge, three_dots_menu_button, Palette,
+    back_arrow_button, draw_cube_icon, draw_download_icon, gear_icon_button, green_button,
+    loader_color, panel_card, pill_toggle, row_card, tag_badge, three_dots_menu_button,
+    trash_icon_button, Palette,
 };
 use eframe::egui::{self, Color32, Margin, Pos2, Rounding, Stroke, Vec2};
 
@@ -59,17 +60,11 @@ pub fn render_instance_detail(app: &mut SimpleLauncherApp, ui: &mut egui::Ui, in
     let mut go_home = false;
 
     ui.horizontal(|ui| {
-        // Back arrow button
-        let back_btn = egui::Button::new(
-            egui::RichText::new("←")
-                .size(16.0)
-                .color(Palette::TEXT_PRIMARY),
-        )
-        .fill(Palette::BG_ELEVATED)
-        .stroke(Stroke::new(1.0_f32, Palette::BORDER))
-        .rounding(Rounding::same(16.0))
-        .min_size(Vec2::splat(32.0));
-        if ui.add(back_btn).on_hover_text("Back to Instances").clicked() {
+        // Crisp vector back arrow button
+        if back_arrow_button(ui, 32.0)
+            .on_hover_text("Back to Instances")
+            .clicked()
+        {
             go_home = true;
         }
 
@@ -615,13 +610,18 @@ fn render_content_tab(app: &mut SimpleLauncherApp, ui: &mut egui::Ui, inst: &Ins
         .stroke(Stroke::new(1.0_f32, Palette::BORDER))
         .rounding(Rounding::same(10.0))
         .show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            let total_w = ui.available_width();
-            let actions_w = 112.0_f32;
-            let version_w = (total_w * 0.34).clamp(160.0, 320.0);
-            let project_w = (total_w - actions_w - version_w - 32.0).max(160.0);
+            let total_w = ui.available_width().max(420.0);
+            ui.set_min_width(total_w);
+            ui.set_max_width(total_w);
 
-            // Table header row
+            // Inner row width accounts for 14px left + 14px right frame margins (floating scrollbar)
+            let inner_w = (total_w - 28.0).max(380.0);
+            let actions_w = 114.0_f32;
+            let col_gap = 12.0_f32;
+            let version_w = ((inner_w - actions_w - col_gap * 2.0) * 0.40).clamp(160.0, 320.0);
+            let project_w = (inner_w - actions_w - version_w - col_gap * 2.0).max(160.0);
+
+            // Table header row (full width, flush-right Actions column)
             egui::Frame::none()
                 .fill(Color32::from_rgb(24, 27, 33))
                 .rounding(Rounding {
@@ -632,11 +632,16 @@ fn render_content_tab(app: &mut SimpleLauncherApp, ui: &mut egui::Ui, inst: &Ins
                 })
                 .inner_margin(Margin::symmetric(14.0, 9.0))
                 .show(ui, |ui| {
+                    ui.set_min_width(inner_w);
+                    ui.set_max_width(inner_w);
                     ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = col_gap;
                         ui.allocate_ui_with_layout(
                             Vec2::new(project_w, 18.0),
                             egui::Layout::left_to_right(egui::Align::Center),
                             |ui| {
+                                ui.set_min_size(Vec2::new(project_w, 18.0));
+                                ui.set_max_width(project_w);
                                 ui.label(
                                     egui::RichText::new("Project")
                                         .size(12.0)
@@ -649,6 +654,8 @@ fn render_content_tab(app: &mut SimpleLauncherApp, ui: &mut egui::Ui, inst: &Ins
                             Vec2::new(version_w, 18.0),
                             egui::Layout::left_to_right(egui::Align::Center),
                             |ui| {
+                                ui.set_min_size(Vec2::new(version_w, 18.0));
+                                ui.set_max_width(version_w);
                                 ui.label(
                                     egui::RichText::new("Version")
                                         .size(12.0)
@@ -661,6 +668,8 @@ fn render_content_tab(app: &mut SimpleLauncherApp, ui: &mut egui::Ui, inst: &Ins
                             Vec2::new(actions_w, 18.0),
                             egui::Layout::right_to_left(egui::Align::Center),
                             |ui| {
+                                ui.set_min_size(Vec2::new(actions_w, 18.0));
+                                ui.set_max_width(actions_w);
                                 ui.label(
                                     egui::RichText::new("Actions")
                                         .size(12.0)
@@ -675,6 +684,7 @@ fn render_content_tab(app: &mut SimpleLauncherApp, ui: &mut egui::Ui, inst: &Ins
             egui::ScrollArea::vertical()
                 .id_salt("content_table_scroll")
                 .show(ui, |ui| {
+                    ui.set_min_width(total_w);
                     for (row_i, m) in items.iter().enumerate() {
                         if row_i > 0 {
                             let sep_y = ui.cursor().min.y;
@@ -685,104 +695,96 @@ fn render_content_tab(app: &mut SimpleLauncherApp, ui: &mut egui::Ui, inst: &Ins
                             );
                         }
 
+                        let mod_tex = app.ensure_installed_mod_icon(ui.ctx(), m);
+
                         egui::Frame::none()
                             .inner_margin(Margin::symmetric(14.0, 9.0))
                             .show(ui, |ui| {
+                                ui.set_min_width(inner_w);
+                                ui.set_max_width(inner_w);
                                 ui.horizontal(|ui| {
-                                    // Col 1: Project icon + title + author
+                                    ui.spacing_mut().item_spacing.x = col_gap;
+
+                                    // Col 1: Real mod/pack icon + title + author (fixed width)
                                     ui.allocate_ui_with_layout(
-                                        Vec2::new(project_w, 36.0),
+                                        Vec2::new(project_w, 38.0),
                                         egui::Layout::left_to_right(egui::Align::Center),
                                         |ui| {
-                                            let (badge_rect, _) = ui.allocate_exact_size(
-                                                Vec2::splat(34.0),
-                                                egui::Sense::hover(),
-                                            );
-                                            let col_idx = m
-                                                .display_name
-                                                .bytes()
-                                                .fold(0usize, |acc, b| acc.wrapping_add(b as usize))
-                                                % Palette::INSTANCE_COLORS.len();
-                                            let col = if m.enabled {
-                                                Palette::INSTANCE_COLORS[col_idx]
-                                            } else {
-                                                Palette::TEXT_MUTED
-                                            };
-                                            ui.painter().rect_filled(
-                                                badge_rect,
-                                                Rounding::same(7.0),
-                                                Color32::from_rgba_unmultiplied(
-                                                    col.r(),
-                                                    col.g(),
-                                                    col.b(),
-                                                    26,
-                                                ),
-                                            );
-                                            ui.painter().rect_stroke(
-                                                badge_rect,
-                                                Rounding::same(7.0),
-                                                Stroke::new(
-                                                    1.0_f32,
-                                                    Color32::from_rgba_unmultiplied(
-                                                        col.r(),
-                                                        col.g(),
-                                                        col.b(),
-                                                        90,
-                                                    ),
-                                                ),
-                                            );
-                                            let initials: String = m
-                                                .display_name
-                                                .chars()
-                                                .filter(|c| c.is_alphanumeric())
-                                                .take(2)
-                                                .collect::<String>()
-                                                .to_uppercase();
-                                            ui.painter().text(
-                                                badge_rect.center(),
-                                                egui::Align2::CENTER_CENTER,
-                                                if initials.is_empty() { "M" } else { &initials },
-                                                egui::FontId::proportional(12.5),
-                                                col,
-                                            );
+                                            ui.set_min_size(Vec2::new(project_w, 38.0));
+                                            ui.set_max_width(project_w);
+                                            ui.spacing_mut().item_spacing.x = 10.0;
 
-                                            ui.vertical(|ui| {
-                                                ui.spacing_mut().item_spacing.y = 1.0;
-                                                ui.add(
-                                                    egui::Label::new(
-                                                        egui::RichText::new(&m.display_name)
-                                                            .size(13.5)
-                                                            .strong()
-                                                            .color(if m.enabled {
-                                                                Palette::TEXT_PRIMARY
-                                                            } else {
-                                                                Palette::TEXT_MUTED
-                                                            }),
-                                                    )
-                                                    .truncate(),
-                                                );
-                                                let sub = if !m.authors.is_empty() {
-                                                    m.authors.join(", ")
+                                            let icon_sz = Vec2::splat(36.0);
+                                            if let Some(ref tex) = mod_tex {
+                                                let tint = if m.enabled {
+                                                    Color32::WHITE
                                                 } else {
-                                                    "Local file".to_string()
+                                                    Color32::from_rgba_unmultiplied(255, 255, 255, 130)
                                                 };
                                                 ui.add(
-                                                    egui::Label::new(
-                                                        egui::RichText::new(sub)
-                                                            .size(11.5)
-                                                            .color(Palette::TEXT_MUTED),
-                                                    )
-                                                    .truncate(),
+                                                    egui::Image::new(tex)
+                                                        .fit_to_exact_size(icon_sz)
+                                                        .rounding(Rounding::same(7.0))
+                                                        .tint(tint),
                                                 );
-                                            });
+                                            } else {
+                                                let (icon_rect, _) = ui.allocate_exact_size(
+                                                    icon_sz,
+                                                    egui::Sense::hover(),
+                                                );
+                                                let cube_col = if m.enabled {
+                                                    Palette::TEXT_SECONDARY
+                                                } else {
+                                                    Palette::TEXT_MUTED
+                                                };
+                                                draw_cube_icon(ui.painter(), icon_rect, cube_col);
+                                            }
+
+                                            let text_w = (project_w - 46.0).max(80.0);
+                                            ui.allocate_ui_with_layout(
+                                                Vec2::new(text_w, 36.0),
+                                                egui::Layout::top_down(egui::Align::LEFT),
+                                                |ui| {
+                                                    ui.set_max_width(text_w);
+                                                    ui.spacing_mut().item_spacing.y = 1.0;
+                                                    ui.add(
+                                                        egui::Label::new(
+                                                            egui::RichText::new(&m.display_name)
+                                                                .size(13.5)
+                                                                .strong()
+                                                                .color(if m.enabled {
+                                                                    Palette::TEXT_PRIMARY
+                                                                } else {
+                                                                    Palette::TEXT_MUTED
+                                                                }),
+                                                        )
+                                                        .truncate(),
+                                                    );
+                                                    let sub = if !m.authors.is_empty() {
+                                                        m.authors.join(", ")
+                                                    } else {
+                                                        "Uploaded file".to_string()
+                                                    };
+                                                    ui.add(
+                                                        egui::Label::new(
+                                                            egui::RichText::new(sub)
+                                                                .size(11.5)
+                                                                .color(Palette::TEXT_MUTED),
+                                                        )
+                                                        .truncate(),
+                                                    );
+                                                },
+                                            );
                                         },
                                     );
 
-                                    // Col 2: Version + filename
+                                    // Col 2: Version + filename (fixed width, aligned on every row)
                                     ui.allocate_ui_with_layout(
-                                        Vec2::new(version_w, 36.0),
+                                        Vec2::new(version_w, 38.0),
                                         egui::Layout::top_down(egui::Align::LEFT),
                                         |ui| {
+                                            ui.set_min_size(Vec2::new(version_w, 38.0));
+                                            ui.set_max_width(version_w);
                                             ui.spacing_mut().item_spacing.y = 1.0;
                                             let ver_label = m.version.clone().unwrap_or_else(|| {
                                                 format!("{:.1} KB", m.file_size as f64 / 1024.0)
@@ -811,12 +813,14 @@ fn render_content_tab(app: &mut SimpleLauncherApp, ui: &mut egui::Ui, inst: &Ins
                                         },
                                     );
 
-                                    // Col 3: Pill toggle + Delete + Row vector ⋮ menu
+                                    // Col 3: Flush-right Modrinth actions: [Toggle] [Trash] [⋮]
                                     ui.allocate_ui_with_layout(
-                                        Vec2::new(actions_w, 36.0),
+                                        Vec2::new(actions_w, 38.0),
                                         egui::Layout::right_to_left(egui::Align::Center),
                                         |ui| {
-                                            ui.spacing_mut().item_spacing.x = 6.0;
+                                            ui.set_min_size(Vec2::new(actions_w, 38.0));
+                                            ui.set_max_width(actions_w);
+                                            ui.spacing_mut().item_spacing.x = 7.0;
                                             three_dots_menu_button(
                                                 ui,
                                                 ("content_row_menu", &m.file_name),
@@ -849,7 +853,7 @@ fn render_content_tab(app: &mut SimpleLauncherApp, ui: &mut egui::Ui, inst: &Ins
                                                 },
                                             );
 
-                                            if close_icon_button(ui, 24.0, Palette::TEXT_SECONDARY)
+                                            if trash_icon_button(ui, 26.0, Palette::TEXT_SECONDARY)
                                                 .on_hover_text("Delete file")
                                                 .clicked()
                                             {
@@ -894,18 +898,12 @@ fn render_content_tab(app: &mut SimpleLauncherApp, ui: &mut egui::Ui, inst: &Ins
 fn render_inline_add_content(app: &mut SimpleLauncherApp, ui: &mut egui::Ui, inst: &Instance) {
     let accent = Palette::INSTANCE_COLORS[inst.icon_color_idx % Palette::INSTANCE_COLORS.len()];
 
-    // Top bar: [←] + Icon + Instance Name + "Fabric 1.21.4 · 26h played · Installing content"
+    // Top bar: [Back arrow] + Icon + Instance Name + "Fabric 1.21.4 · 26h played · Installing content"
     ui.horizontal(|ui| {
-        let back_btn = egui::Button::new(
-            egui::RichText::new("←")
-                .size(16.0)
-                .color(Palette::TEXT_PRIMARY),
-        )
-        .fill(Palette::BG_ELEVATED)
-        .stroke(Stroke::new(1.0_f32, Palette::BORDER))
-        .rounding(Rounding::same(16.0))
-        .min_size(Vec2::splat(32.0));
-        if ui.add(back_btn).on_hover_text("Back to Content").clicked() {
+        if back_arrow_button(ui, 32.0)
+            .on_hover_text("Back to Content")
+            .clicked()
+        {
             app.detail_tab = InstanceDetailTab::Content;
             app.scan_current_detail_content(&inst.id);
         }
@@ -1073,6 +1071,10 @@ fn render_inline_add_content(app: &mut SimpleLauncherApp, ui: &mut egui::Ui, ins
                 });
             } else {
                 let hits = app.modrinth_hits.clone();
+                let card_inner_w = (left_w - 38.0).max(340.0);
+                let right_w = 152.0_f32;
+                let info_w = (card_inner_w - 54.0 - right_w - 22.0).max(140.0);
+
                 egui::ScrollArea::vertical()
                     .id_salt("inline_modrinth_results")
                     .show(ui, |ui| {
@@ -1091,7 +1093,8 @@ fn render_inline_add_content(app: &mut SimpleLauncherApp, ui: &mut egui::Ui, ins
                             }
 
                             row_card().show(ui, |ui| {
-                                ui.set_width(ui.available_width());
+                                ui.set_min_width(card_inner_w);
+                                ui.set_max_width(card_inner_w);
                                 ui.horizontal(|ui| {
                                     // 54x54 project icon
                                     let icon_sz = Vec2::splat(54.0);
@@ -1108,50 +1111,40 @@ fn render_inline_add_content(app: &mut SimpleLauncherApp, ui: &mut egui::Ui, ins
                                     } else {
                                         let (rect, _) =
                                             ui.allocate_exact_size(icon_sz, egui::Sense::hover());
-                                        ui.painter().rect_filled(
-                                            rect,
-                                            Rounding::same(8.0),
-                                            Palette::BG_ELEVATED,
-                                        );
-                                        let ch = hit
-                                            .title
-                                            .chars()
-                                            .next()
-                                            .unwrap_or('M')
-                                            .to_uppercase()
-                                            .to_string();
-                                        ui.painter().text(
-                                            rect.center(),
-                                            egui::Align2::CENTER_CENTER,
-                                            ch,
-                                            egui::FontId::proportional(20.0),
-                                            Palette::GREEN_BRIGHT,
-                                        );
+                                        draw_cube_icon(ui.painter(), rect, Palette::TEXT_MUTED);
                                     }
 
                                     ui.add_space(6.0);
 
-                                    let info_w = (ui.available_width() - 122.0).max(160.0);
+                                    // Fixed-width middle column so every card has identical length
                                     ui.allocate_ui_with_layout(
-                                        Vec2::new(info_w, 60.0),
+                                        Vec2::new(info_w, 62.0),
                                         egui::Layout::top_down(egui::Align::LEFT),
                                         |ui| {
+                                            ui.set_min_size(Vec2::new(info_w, 62.0));
+                                            ui.set_max_width(info_w);
                                             ui.spacing_mut().item_spacing.y = 3.0;
-                                            ui.horizontal_wrapped(|ui| {
-                                                ui.label(
-                                                    egui::RichText::new(&hit.title)
-                                                        .size(14.5)
-                                                        .strong()
-                                                        .color(Palette::TEXT_PRIMARY),
+                                            ui.horizontal(|ui| {
+                                                ui.add(
+                                                    egui::Label::new(
+                                                        egui::RichText::new(&hit.title)
+                                                            .size(14.5)
+                                                            .strong()
+                                                            .color(Palette::TEXT_PRIMARY),
+                                                    )
+                                                    .truncate(),
                                                 );
                                                 if !hit.author.is_empty() {
-                                                    ui.label(
-                                                        egui::RichText::new(format!(
-                                                            "by {}",
-                                                            hit.author
-                                                        ))
-                                                        .size(11.5)
-                                                        .color(Palette::TEXT_MUTED),
+                                                    ui.add(
+                                                        egui::Label::new(
+                                                            egui::RichText::new(format!(
+                                                                "by {}",
+                                                                hit.author
+                                                            ))
+                                                            .size(11.5)
+                                                            .color(Palette::TEXT_MUTED),
+                                                        )
+                                                        .truncate(),
                                                     );
                                                 }
                                             });
@@ -1163,7 +1156,7 @@ fn render_inline_add_content(app: &mut SimpleLauncherApp, ui: &mut egui::Ui, ins
                                                 )
                                                 .truncate(),
                                             );
-                                            ui.horizontal_wrapped(|ui| {
+                                            ui.horizontal(|ui| {
                                                 ui.spacing_mut().item_spacing.x = 5.0;
                                                 for cat in hit.display_categories.iter().take(4) {
                                                     let col = LoaderType::from_modrinth_slug(cat)
@@ -1175,76 +1168,87 @@ fn render_inline_add_content(app: &mut SimpleLauncherApp, ui: &mut egui::Ui, ins
                                         },
                                     );
 
-                                    ui.with_layout(
-                                        egui::Layout::right_to_left(egui::Align::Center),
+                                    // Fixed flush-right action column
+                                    ui.allocate_ui_with_layout(
+                                        Vec2::new(right_w, 62.0),
+                                        egui::Layout::top_down(egui::Align::RIGHT),
                                         |ui| {
-                                            ui.vertical(|ui| {
-                                                ui.spacing_mut().item_spacing.y = 4.0;
-                                                let installing = app
-                                                    .installing_modrinth_ids
-                                                    .contains(&hit.project_id);
+                                            ui.set_min_size(Vec2::new(right_w, 62.0));
+                                            ui.set_max_width(right_w);
+                                            ui.spacing_mut().item_spacing.y = 5.0;
 
-                                                if is_installed && !installing {
-                                                    let installed_btn = egui::Button::new(
-                                                        egui::RichText::new("Installed")
-                                                            .size(12.5)
-                                                            .strong()
-                                                            .color(Palette::GREEN_BRIGHT),
+                                            let installing = app
+                                                .installing_modrinth_ids
+                                                .contains(&hit.project_id);
+
+                                            if is_installed && !installing {
+                                                let installed_btn = egui::Button::new(
+                                                    egui::RichText::new("Installed")
+                                                        .size(12.5)
+                                                        .strong()
+                                                        .color(Palette::GREEN_BRIGHT),
+                                                )
+                                                .fill(Palette::GREEN_BG)
+                                                .stroke(Stroke::new(
+                                                    1.0_f32,
+                                                    Color32::from_rgb(38, 108, 56),
+                                                ))
+                                                .rounding(Rounding::same(7.0))
+                                                .min_size(Vec2::new(124.0, 28.0));
+                                                if ui
+                                                    .add(installed_btn)
+                                                    .on_hover_text(
+                                                        "Already installed — click to inspect versions",
                                                     )
-                                                    .fill(Palette::GREEN_BG)
-                                                    .stroke(Stroke::new(
-                                                        1.0_f32,
-                                                        Color32::from_rgb(38, 108, 56),
-                                                    ))
-                                                    .rounding(Rounding::same(7.0))
-                                                    .min_size(Vec2::new(98.0, 28.0));
-                                                    if ui
-                                                        .add(installed_btn)
-                                                        .on_hover_text(
-                                                            "Already installed — click to inspect versions",
-                                                        )
-                                                        .clicked()
-                                                    {
+                                                    .clicked()
+                                                {
+                                                    inspect_hit = Some(hit.clone());
+                                                }
+                                            } else {
+                                                let lbl = if installing {
+                                                    "Installing..."
+                                                } else {
+                                                    "Install"
+                                                };
+                                                let btn = egui::Button::new(
+                                                    egui::RichText::new(lbl)
+                                                        .size(12.5)
+                                                        .strong()
+                                                        .color(Color32::WHITE),
+                                                )
+                                                .fill(Palette::GREEN)
+                                                .stroke(Stroke::new(
+                                                    1.0_f32,
+                                                    Palette::GREEN_BRIGHT,
+                                                ))
+                                                .rounding(Rounding::same(7.0))
+                                                .min_size(Vec2::new(124.0, 28.0));
+                                                if ui.add_enabled(!installing, btn).clicked() {
+                                                    install_hit = Some(hit.clone());
+                                                }
+                                            }
+
+                                            ui.with_layout(
+                                                egui::Layout::right_to_left(egui::Align::Center),
+                                                |ui| {
+                                                    ui.spacing_mut().item_spacing.x = 6.0;
+                                                    if ui.small_button("Versions").clicked() {
                                                         inspect_hit = Some(hit.clone());
                                                     }
-                                                } else {
-                                                    let lbl = if installing {
-                                                        "Installing..."
-                                                    } else {
-                                                        "Install"
-                                                    };
-                                                    let btn = egui::Button::new(
-                                                        egui::RichText::new(lbl)
-                                                            .size(12.5)
-                                                            .strong()
-                                                            .color(Color32::WHITE),
-                                                    )
-                                                    .fill(Palette::GREEN)
-                                                    .stroke(Stroke::new(
-                                                        1.0_f32,
-                                                        Palette::GREEN_BRIGHT,
-                                                    ))
-                                                    .rounding(Rounding::same(7.0))
-                                                    .min_size(Vec2::new(98.0, 28.0));
-                                                    if ui.add_enabled(!installing, btn).clicked() {
-                                                        install_hit = Some(hit.clone());
-                                                    }
-                                                }
-
-                                                ui.horizontal(|ui| {
                                                     ui.label(
-                                                        egui::RichText::new(format!(
-                                                            "↓ {}",
-                                                            format_downloads(hit.downloads)
+                                                        egui::RichText::new(format_downloads(
+                                                            hit.downloads,
                                                         ))
                                                         .size(11.0)
                                                         .color(Palette::TEXT_MUTED),
                                                     );
-                                                    if ui.small_button("Versions").clicked() {
-                                                        inspect_hit = Some(hit.clone());
-                                                    }
-                                                });
-                                            });
+                                                    draw_download_icon(
+                                                        ui,
+                                                        12.0,
+                                                        Palette::TEXT_MUTED,
+                                                    );
+                                                },
+                                            );
                                         },
                                     );
                                 });

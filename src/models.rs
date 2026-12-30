@@ -347,6 +347,7 @@ pub struct InstalledMod {
     pub description: Option<String>,
     pub authors: Vec<String>,
     pub file_size: u64,
+    pub icon_bytes: Option<Vec<u8>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -409,6 +409,7 @@ impl Storage {
                 .trim_end_matches(".zip")
                 .trim_end_matches(".jar")
                 .to_string();
+            let icon_bytes = extract_pack_zip_icon(&path);
             items.push(InstalledMod {
                 file_name,
                 path,
@@ -419,6 +420,7 @@ impl Storage {
                 description: None,
                 authors: Vec::new(),
                 file_size,
+                icon_bytes,
             });
         }
         items.sort_by(|a, b| {
@@ -513,6 +515,7 @@ impl Storage {
                 description: meta.description,
                 authors: meta.authors,
                 file_size,
+                icon_bytes: meta.icon_bytes,
             });
         }
 
@@ -653,6 +656,43 @@ mod icon_tests {
         storage.delete_account_tokens(&acc_id);
         let _ = fs::remove_dir_all(&tmp);
     }
+
+    #[test]
+    fn test_scan_instance_mods_extracts_embedded_jar_icon() {
+        use std::io::Write;
+        let tmp = std::env::temp_dir().join(format!("sl_mod_ico_{}", uuid::Uuid::new_v4()));
+        let storage = Storage::with_root(tmp.clone()).unwrap();
+        storage.ensure_instance_dirs("inst1").unwrap();
+
+        let jar_path = storage.instance_mods_dir("inst1").join("demo-mod-1.0.0.jar");
+        let file = fs::File::create(&jar_path).unwrap();
+        let mut zip = zip::ZipWriter::new(file);
+        let opts = zip::write::SimpleFileOptions::default();
+
+        zip.start_file("fabric.mod.json", opts).unwrap();
+        zip.write_all(
+            br#"{"id":"demomod","name":"Demo Mod","version":"1.2.3","authors":["Alice"],"icon":"assets/demomod/icon.png"}"#,
+        )
+        .unwrap();
+
+        let mut png_buf = Vec::new();
+        let img = image::RgbaImage::from_pixel(16, 16, image::Rgba([46, 160, 67, 255]));
+        image::DynamicImage::ImageRgba8(img)
+            .write_to(&mut std::io::Cursor::new(&mut png_buf), image::ImageFormat::Png)
+            .unwrap();
+
+        zip.start_file("assets/demomod/icon.png", opts).unwrap();
+        zip.write_all(&png_buf).unwrap();
+        zip.finish().unwrap();
+
+        let scanned = storage.scan_instance_mods("inst1");
+        assert_eq!(scanned.len(), 1);
+        assert_eq!(scanned[0].display_name, "Demo Mod");
+        assert_eq!(scanned[0].version.as_deref(), Some("1.2.3"));
+        assert_eq!(scanned[0].icon_bytes.as_deref(), Some(png_buf.as_slice()));
+
+        let _ = fs::remove_dir_all(&tmp);
+    }
 }
 
 fn copy_dir_recursive(src: &Path, dst: &Path) -> Result<()> {
@@ -680,6 +720,39 @@ struct JarModMeta {
     version: Option<String>,
     description: Option<String>,
     authors: Vec<String>,
+    icon_bytes: Option<Vec<u8>>,
+}
+
+fn read_zip_icon_entry<R: Read + std::io::Seek>(
+    archive: &mut zip::ZipArchive<R>,
+    raw_path: &str,
+) -> Option<Vec<u8>> {
+    let clean = raw_path
+        .trim()
+        .trim_start_matches("./")
+        .trim_start_matches('/')
+        .replace('\\', "/");
+    if clean.is_empty() {
+        return None;
+    }
+    let mut entry = archive.by_name(&clean).ok()?;
+    if entry.is_dir() || entry.size() > 4 * 1024 * 1024 {
+        return None;
+    }
+    let mut buf = Vec::new();
+    entry.read_to_end(&mut buf).ok()?;
+    if buf.is_empty() {
+        None
+    } else {
+        Some(buf)
+    }
+}
+
+fn extract_pack_zip_icon(pack_path: &Path) -> Option<Vec<u8>> {
+    let file = fs::File::open(pack_path).ok()?;
+    let mut archive = zip::ZipArchive::new(file).ok()?;
+    read_zip_icon_entry(&mut archive, "pack.png")
+        .or_else(|| read_zip_icon_entry(&mut archive, "icon.png"))
 }
 
 fn parse_mod_jar_metadata(jar_path: &Path) -> JarModMeta {
@@ -689,6 +762,8 @@ fn parse_mod_jar_metadata(jar_path: &Path) -> JarModMeta {
     let Ok(mut archive) = zip::ZipArchive::new(file) else {
         return JarModMeta::default();
     };
+
+    let mut parsed: Option<(JarModMeta, Vec<String>)> = None;
 
     if let Ok(mut entry) = archive.by_name("fabric.mod.json") {
         let mut content = String::new();
@@ -712,66 +787,121 @@ fn parse_mod_jar_metadata(jar_path: &Path) -> JarModMeta {
                             .filter_map(|a| {
                                 a.as_str()
                                     .map(String::from)
-                                    .or_else(|| a.get("name").and_then(|n| n.as_str()).map(String::from))
+                                    .or_else(|| {
+                                        a.get("name").and_then(|n| n.as_str()).map(String::from)
+                                    })
                             })
                             .collect()
                     })
                     .unwrap_or_default();
-                return JarModMeta {
-                    id,
-                    name,
-                    version,
-                    description,
-                    authors,
-                };
+
+                let mut icon_candidates = Vec::new();
+                if let Some(icon_val) = json.get("icon") {
+                    if let Some(s) = icon_val.as_str() {
+                        icon_candidates.push(s.to_string());
+                    } else if let Some(map) = icon_val.as_object() {
+                        let mut sized: Vec<(u32, String)> = map
+                            .iter()
+                            .filter_map(|(k, v)| {
+                                Some((k.parse::<u32>().unwrap_or(0), v.as_str()?.to_string()))
+                            })
+                            .collect();
+                        sized.sort_by(|a, b| b.0.cmp(&a.0));
+                        for (_, p) in sized {
+                            icon_candidates.push(p);
+                        }
+                    }
+                }
+
+                parsed = Some((
+                    JarModMeta {
+                        id,
+                        name,
+                        version,
+                        description,
+                        authors,
+                        icon_bytes: None,
+                    },
+                    icon_candidates,
+                ));
             }
         }
     }
 
-    for toml_path in ["META-INF/neoforge.mods.toml", "META-INF/mods.toml"] {
-        if let Ok(mut entry) = archive.by_name(toml_path) {
-            let mut content = String::new();
-            if entry.read_to_string(&mut content).is_ok() {
-                if let Ok(val) = toml::from_str::<toml::Value>(&content) {
-                    if let Some(first_mod) = val
-                        .get("mods")
-                        .and_then(|m| m.as_array())
-                        .and_then(|a| a.first())
-                    {
-                        let id = first_mod
-                            .get("modId")
+    if parsed.is_none() {
+        for toml_path in ["META-INF/neoforge.mods.toml", "META-INF/mods.toml"] {
+            if let Ok(mut entry) = archive.by_name(toml_path) {
+                let mut content = String::new();
+                if entry.read_to_string(&mut content).is_ok() {
+                    if let Ok(val) = toml::from_str::<toml::Value>(&content) {
+                        let root_logo = val
+                            .get("logoFile")
                             .and_then(|v| v.as_str())
                             .map(String::from);
-                        let name = first_mod
-                            .get("displayName")
-                            .and_then(|v| v.as_str())
-                            .map(String::from);
-                        let version = first_mod
-                            .get("version")
-                            .and_then(|v| v.as_str())
-                            .filter(|s| *s != "${file.jarVersion}")
-                            .map(String::from);
-                        let description = first_mod
-                            .get("description")
-                            .and_then(|v| v.as_str())
-                            .map(|s| s.trim().to_string());
-                        let authors = first_mod
-                            .get("authors")
-                            .and_then(|v| v.as_str())
-                            .map(|s| vec![s.to_string()])
-                            .unwrap_or_default();
-                        return JarModMeta {
-                            id,
-                            name,
-                            version,
-                            description,
-                            authors,
-                        };
+                        if let Some(first_mod) = val
+                            .get("mods")
+                            .and_then(|m| m.as_array())
+                            .and_then(|a| a.first())
+                        {
+                            let id = first_mod
+                                .get("modId")
+                                .and_then(|v| v.as_str())
+                                .map(String::from);
+                            let name = first_mod
+                                .get("displayName")
+                                .and_then(|v| v.as_str())
+                                .map(String::from);
+                            let version = first_mod
+                                .get("version")
+                                .and_then(|v| v.as_str())
+                                .filter(|s| *s != "${file.jarVersion}")
+                                .map(String::from);
+                            let description = first_mod
+                                .get("description")
+                                .and_then(|v| v.as_str())
+                                .map(|s| s.trim().to_string());
+                            let authors = first_mod
+                                .get("authors")
+                                .and_then(|v| v.as_str())
+                                .map(|s| vec![s.to_string()])
+                                .unwrap_or_default();
+                            let mut icon_candidates = Vec::new();
+                            if let Some(s) = first_mod.get("logoFile").and_then(|v| v.as_str()) {
+                                icon_candidates.push(s.to_string());
+                            }
+                            if let Some(s) = root_logo {
+                                icon_candidates.push(s);
+                            }
+                            parsed = Some((
+                                JarModMeta {
+                                    id,
+                                    name,
+                                    version,
+                                    description,
+                                    authors,
+                                    icon_bytes: None,
+                                },
+                                icon_candidates,
+                            ));
+                            break;
+                        }
                     }
                 }
             }
         }
     }
 
-    JarModMeta::default()
+    let (mut meta, mut candidates) = parsed.unwrap_or_default();
+    candidates.extend(
+        ["icon.png", "pack.png", "logo.png"]
+            .into_iter()
+            .map(String::from),
+    );
+    for cand in candidates {
+        if let Some(bytes) = read_zip_icon_entry(&mut archive, &cand) {
+            meta.icon_bytes = Some(bytes);
+            break;
+        }
+    }
+    meta
 }

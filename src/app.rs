@@ -195,6 +195,7 @@ pub enum AppMessage {
         width: usize,
         height: usize,
     },
+    ModIconsResolved(Vec<(String, String)>),
     MsDeviceCodeReady(Result<DeviceCodePrompt, String>),
     MsLoginFinished(Result<Account, String>),
     SkinStolen {
@@ -321,9 +322,12 @@ pub struct SimpleLauncherApp {
     pub modrinth_inspect_versions: Vec<ModrinthVersion>,
     pub modrinth_inspect_loading: bool,
 
-    // Remote Modrinth thumbnail cache
+    // Remote Modrinth thumbnail cache & installed mod/pack icon cache
     pub icon_textures: HashMap<String, egui::TextureHandle>,
     pub icon_in_flight: HashSet<String>,
+    pub mod_icon_textures: HashMap<String, egui::TextureHandle>,
+    pub mod_icon_urls: HashMap<String, String>,
+    pub mod_icon_lookup_attempted: HashSet<String>,
 
     // Skins (Modrinth 3D Selector + Editor + Stealer + History)
     pub skin_tab: SkinTab,
@@ -577,6 +581,9 @@ impl SimpleLauncherApp {
             modrinth_inspect_loading: false,
             icon_textures: HashMap::new(),
             icon_in_flight: HashSet::new(),
+            mod_icon_textures: HashMap::new(),
+            mod_icon_urls: HashMap::new(),
+            mod_icon_lookup_attempted: HashSet::new(),
             skin_tab: SkinTab::Selector,
             skin_editor_rgba: initial_skin_rgba,
             skin_editor_variant: initial_skin_variant,
@@ -1717,6 +1724,105 @@ impl SimpleLauncherApp {
                 .storage
                 .scan_instance_pack_files(instance_id, other.instance_subdir()),
         };
+
+        // Queue one background Modrinth SHA-1 batch lookup for any installed mod/pack
+        // that did not ship an embedded icon inside its .jar/.zip.
+        let mut to_lookup: Vec<(String, PathBuf)> = Vec::new();
+        for m in &self.detail_mods {
+            if m.icon_bytes.is_some() {
+                continue;
+            }
+            let key = m.path.to_string_lossy().to_string();
+            if self.mod_icon_textures.contains_key(&key)
+                || self.mod_icon_urls.contains_key(&key)
+                || self.mod_icon_lookup_attempted.contains(&key)
+            {
+                continue;
+            }
+            self.mod_icon_lookup_attempted.insert(key.clone());
+            to_lookup.push((key, m.path.clone()));
+        }
+
+        if !to_lookup.is_empty() {
+            let client = self.http.clone();
+            let tx = self.tx.clone();
+            self.rt.spawn(async move {
+                use sha1::Digest as _;
+                let mut hash_to_keys: HashMap<String, Vec<String>> = HashMap::new();
+                for (key, path) in to_lookup {
+                    if let Ok(bytes) = tokio::fs::read(&path).await {
+                        let mut h = sha1::Sha1::new();
+                        h.update(&bytes);
+                        let sha1_hex = hex::encode(h.finalize());
+                        hash_to_keys.entry(sha1_hex).or_default().push(key);
+                    }
+                }
+                if hash_to_keys.is_empty() {
+                    return;
+                }
+                let hashes: Vec<String> = hash_to_keys.keys().cloned().collect();
+                let mut resolved = Vec::new();
+                for chunk in hashes.chunks(100) {
+                    if let Ok(found) = modrinth::lookup_icons_by_sha1(&client, chunk).await {
+                        for (sha1_hex, icon_url) in found {
+                            if let Some(keys) = hash_to_keys.get(&sha1_hex) {
+                                for k in keys {
+                                    resolved.push((k.clone(), icon_url.clone()));
+                                }
+                            }
+                        }
+                    }
+                }
+                if !resolved.is_empty() {
+                    let _ = tx.send(AppMessage::ModIconsResolved(resolved));
+                }
+            });
+        }
+    }
+
+    /// Returns the cached texture for an installed mod/pack (preferring its embedded
+    /// `.jar`/`.zip` icon, then its resolved Modrinth icon URL).
+    pub fn ensure_installed_mod_icon(
+        &mut self,
+        ctx: &egui::Context,
+        m: &InstalledMod,
+    ) -> Option<egui::TextureHandle> {
+        let key = m.path.to_string_lossy().to_string();
+        if let Some(tex) = self.mod_icon_textures.get(&key) {
+            return Some(tex.clone());
+        }
+        if let Some(ref bytes) = m.icon_bytes {
+            if let Ok(img) = image::load_from_memory(bytes) {
+                let (orig_w, orig_h) = (img.width(), img.height());
+                let filter = if orig_w <= 64 && orig_h <= 64 {
+                    image::imageops::FilterType::Nearest
+                } else {
+                    image::imageops::FilterType::Triangle
+                };
+                let resized = img.resize_to_fill(64, 64, filter);
+                let rgba = resized.to_rgba8();
+                let (w, h) = rgba.dimensions();
+                let color_img = egui::ColorImage::from_rgba_unmultiplied(
+                    [w as usize, h as usize],
+                    &rgba.into_raw(),
+                );
+                let tex_opts = if orig_w <= 64 && orig_h <= 64 {
+                    egui::TextureOptions::NEAREST
+                } else {
+                    egui::TextureOptions::LINEAR
+                };
+                let tex = ctx.load_texture(format!("mod_icon_{}", key), color_img, tex_opts);
+                self.mod_icon_textures.insert(key, tex.clone());
+                return Some(tex);
+            }
+        }
+        if let Some(url) = self.mod_icon_urls.get(&key).cloned() {
+            if let Some(tex) = self.icon_textures.get(&url) {
+                return Some(tex.clone());
+            }
+            self.ensure_icon_requested(&url);
+        }
+        None
     }
 
     pub fn open_inline_add_content(&mut self, instance_id: &str, ptype: ModrinthProjectType) {
@@ -2647,6 +2753,12 @@ impl SimpleLauncherApp {
                         egui::TextureOptions::LINEAR,
                     );
                     self.icon_textures.insert(url, tex);
+                }
+                AppMessage::ModIconsResolved(items) => {
+                    for (path_key, url) in items {
+                        self.mod_icon_urls.insert(path_key, url.clone());
+                        self.ensure_icon_requested(&url);
+                    }
                 }
                 AppMessage::MsDeviceCodeReady(res) => match res {
                     Ok(prompt) => {

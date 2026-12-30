@@ -1,5 +1,12 @@
 # Changelog
 
+## v1.2.9
+
+### What's New
+- **Fixed Browse Mod Card Alignment & Download Icon**: Every Modrinth search card (both inline **+ Add content** and standalone **Browse Mods**) now uses a uniform full-width layout with fixed columns so `Install`, `Installed`, download counts, and `Versions` align straight down the right edge, and replaced the missing download-arrow glyph (`□`) with a crisp vector icon.
+- **Real Mod & Pack Icons + Flush-Right Modrinth Content Table**: Installed mods, resource packs, and data packs now display their real icons extracted straight from each `.jar`/`.zip` (with automatic Modrinth SHA-1 icon lookup fallback and a clean neutral 3D cube placeholder for custom local files), and the Content table aligns **Project**, **Version**, and flush-right **Actions** (toggle switch, vector trash icon, and `⋮` menu) in fixed Modrinth-style columns.
+- **Vector Back & Rotate Arrows**: Replaced unsupported Unicode arrow glyphs (`←`, `↓`, `↔`) across Instance Detail, Add Content, and Skins with crisp vector-drawn icons so no missing-glyph `□` boxes appear.
+
 ## v1.2.8
 
 ### What's New
