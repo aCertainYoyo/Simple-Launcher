@@ -1746,7 +1746,7 @@ impl SimpleLauncherApp {
         if !to_lookup.is_empty() {
             let client = self.http.clone();
             let tx = self.tx.clone();
-            self.rt.spawn(async move {
+            self.runtime.spawn(async move {
                 use sha1::Digest as _;
                 let mut hash_to_keys: HashMap<String, Vec<String>> = HashMap::new();
                 for (key, path) in to_lookup {
